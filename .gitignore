@@ -1,0 +1,9 @@
+/.deps/
+/build/
+/out/
+/dist/
+/.vs/
+/.vscode/
+*.user
+/tests/samples/generated/
+/.code-review-graph/
