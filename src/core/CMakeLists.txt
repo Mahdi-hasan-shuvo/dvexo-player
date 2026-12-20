@@ -2,6 +2,13 @@
 # thumbhost.dll and worker.exe can link it without the playback controller.
 include(frame_grabber.cmake OPTIONAL)
 
-# dvexo_core: playback controller and its state (owned by the main session).
-add_library(dvexo_core INTERFACE)
-target_include_directories(dvexo_core INTERFACE "${PROJECT_SOURCE_DIR}/src")
+# dvexo_core: playback controller and its persistent state.
+dvexo_library(dvexo_core
+    mpv_player.cpp
+    playlist.cpp
+    media_store.cpp
+    settings.cpp
+    shortcuts.cpp)
+target_link_libraries(dvexo_core
+    PUBLIC dvexo_common
+    PRIVATE mpv::libmpv unofficial::sqlite3::sqlite3 nlohmann_json::nlohmann_json)
