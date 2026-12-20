@@ -7,11 +7,12 @@ add_executable(player WIN32
     main_window_shell.cpp
     main_window_ocr.cpp
     main_window_clip.cpp
+    main_window_sections.cpp
     ${DVEXO_APP_MANIFEST})
 dvexo_target_defaults(player)
 dvexo_ship_binary(player)
 target_link_libraries(player PRIVATE
-    dvexo_common dvexo_core dvexo_ui dvexo_platform dvexo_ocr dvexo_clip mpv::libmpv
+    dvexo_common dvexo_core dvexo_ui dvexo_platform dvexo_ocr dvexo_clip dvexo_imageview dvexo_worker_client mpv::libmpv
     dwmapi shell32 ole32 shlwapi psapi delayimp)
 # libmpv (~100 MB) is loaded after the window is on screen, keeping cold start fast.
 target_link_options(player PRIVATE /DELAYLOAD:libmpv-2.dll)

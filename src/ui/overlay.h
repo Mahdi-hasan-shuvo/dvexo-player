@@ -145,6 +145,7 @@ private:
     float w_ = 0, h_ = 0;
     ViewModel vm_;
     bool chrome_shown_ = true;
+    bool compact_ = false;  // narrow layout (mini player)
     bool reduce_motion_ = false;
     std::vector<Button> buttons_;
     ButtonId hover_ = ButtonId::None;

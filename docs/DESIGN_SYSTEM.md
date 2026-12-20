@@ -27,6 +27,15 @@ Warm "stone" neutrals. Pure `#000000` is used only behind video.
 | `color.accent_on` | `#14120F` | text and icons on accent fills |
 | `color.danger` | `#D98068` | destructive confirmation only |
 | `color.seek_buffered` | `#FFFFFF` at 26% | demuxer cache range |
+| `color.accent_soft` | `#C8B38A` at 14% | match-percentage pill, current queue row, recommended tint |
+| `color.danger_soft` | `#D98068` at 14% | "Move to Recycle Bin" button fill (text in `danger`) |
+| `color.dialog_scrim` | `#000000` at 55% | behind confirmation dialogs |
+| `color.danger_hover` / `danger_soft_hover` | `#E39580` / `#D98068` at 22% | hover for solid / soft destructive buttons |
+| `color.danger_line` | `#D98068` at 45% | error card border |
+| `color.accent_line` | `#C8B38A` at 55% | OCR line boxes (full `accent` when hovered) |
+| `color.hover_tint` | `#FFFFFF` at 5% | hover on transparent (ghost) controls |
+| `color.image_scrim` | `#000000` at 35% | thumbnail hover behind the play affordance |
+| `color.removed_veil` | `#0F0E0D` at 60% | dims a card whose file was moved to the Recycle Bin |
 
 Rules: the accent appears at most twice per view (progress plus one active state). No gradients except the bottom scrim (`#000` 0% → 60%, 160 px), which exists for legibility, not decoration. No glows, no neon, no shadows except `shadow.popover`.
 
@@ -44,6 +53,9 @@ Rules: the accent appears at most twice per view (progress plus one active state
 | `type.title` | 16 / 550 / −0.1 | file title in the overlay, panel headers |
 | `type.time` | 13 / 500 / +0.3, tnum | current / total time |
 | `type.display` | 28 / 300 / −0.4 | the speed/volume badge (OSD) |
+| `type.headline` | 22 / 600 / −0.2 | section page titles |
+| `type.label` | 13 / 500 / +0.1 | buttons, tabs, badges, navigation |
+| `type.meta` | 12 / 450 / +0.1, tnum | resolution · bitrate · size rows |
 
 ## Spacing (4/8 grid)
 
@@ -51,6 +63,17 @@ Rules: the accent appears at most twice per view (progress plus one active state
 
 - Control bar: 16 px side padding, 12 px between icon buttons, 64 px total height.
 - Hit targets: at least 32×32 px (desktop pointer). Icons are drawn at 20 px.
+
+## Sections and navigation
+
+The app has four sections in one window: **Player**, **Duplicates**, **Text capture**, **Audio & Mini**.
+
+- Navigation is a segmented pill (`size.nav_pill_h` 32, `radius.md`, 4 px inset; selected item on `surface_raised` with an accent icon). In the Player section it sits centred in the top bar and auto-hides with the player chrome; on the other pages it lives in a 56 px strip (`size.nav_h`) on `bg` with a hairline below and the DVEXO wordmark on the left. Below about 460 px it shows icons only. It is hidden in fullscreen and in the mini player.
+- Pages: content column capped at `size.page_max_w` 1120, 24 px padding, `type.headline` title, a `type.caption` summary line, then a hairline.
+- Buttons (`size.button_h` 32, `radius.sm`): primary = accent fill with `accent_on` text (one per view); secondary = `surface` + `line` border; destructive = `danger_soft` fill + `danger` text; confirm-destructive (dialog only) = solid `danger`; ghost = text only.
+- Duplicate cards: `surface`, 1 px `line` border; the recommended copy gets a 1.5 px `accent` border and a "Keep best" badge (accent fill). Columns = content width / `size.card_min_w` (300), at most 3. Thumbnails are cropped 16:9, at most 200 px tall. Removed cards dim to 40 % and say "In Recycle Bin".
+- Confirmation dialog: `size.dialog_w` 440, `surface_raised`, `radius.lg`, the popover shadow, over `dialog_scrim`. Esc cancels; Enter never confirms a deletion.
+- Pages switch instantly (no slide); only the player-chrome fade animates. Playback continues underneath every page.
 
 ## Radii
 

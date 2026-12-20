@@ -95,6 +95,9 @@ void Overlay::resize(float w, float h) {
 
 void Overlay::layout() {
     buttons_.clear();
+    // Narrow windows (mini player): keep play, volume, time, More and fullscreen; everything else
+    // stays reachable from the More menu and the keyboard.
+    compact_ = w_ < 560;
     const float bh = bottom_->bounds().h;
     const float row_y = bh - t::size::control_bar_h + (t::size::control_bar_h - t::size::hit) / 2;
     const float step = t::size::hit + t::size::button_gap;
@@ -104,7 +107,7 @@ void Overlay::layout() {
         x += step;
     };
     add_left(ButtonId::PlayPause);
-    if (vm_.has_playlist) {
+    if (vm_.has_playlist && !compact_) {
         add_left(ButtonId::Prev);
         add_left(ButtonId::Next);
     }
@@ -117,13 +120,15 @@ void Overlay::layout() {
     };
     add_right(ButtonId::Fullscreen);
     add_right(ButtonId::More);
-    add_right(ButtonId::Playlist);
-    if (vm_.has_multiple_audio) add_right(ButtonId::Audio);
-    if (vm_.has_subs) add_right(ButtonId::Subtitles);
-    add_right(ButtonId::Capture);
-    // Speed is a text button (wider).
-    const float sw = 52;
-    buttons_.push_back({ButtonId::Speed, {rx + t::size::hit - sw, row_y, sw, t::size::hit}});
+    if (!compact_) {
+        add_right(ButtonId::Playlist);
+        if (vm_.has_multiple_audio) add_right(ButtonId::Audio);
+        if (vm_.has_subs) add_right(ButtonId::Subtitles);
+        add_right(ButtonId::Capture);
+        // Speed is a text button (wider).
+        const float sw = 52;
+        buttons_.push_back({ButtonId::Speed, {rx + t::size::hit - sw, row_y, sw, t::size::hit}});
+    }
 
     // Top bar: always-on-top pin at the right.
     buttons_.push_back({ButtonId::Pin,
@@ -197,7 +202,7 @@ RectF Overlay::volume_rect() const {
     for (const auto& b : buttons_)
         if (b.id == ButtonId::Mute) {
             RectF r = to_window(b);
-            return {r.right() + 4, r.y, t::size::volume_slider_w, r.h};
+            return {r.right() + 4, r.y, compact_ ? t::size::volume_slider_w * 0.7f : t::size::volume_slider_w, r.h};
         }
     return {};
 }

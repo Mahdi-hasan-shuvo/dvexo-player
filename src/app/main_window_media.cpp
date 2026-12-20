@@ -45,9 +45,9 @@ void MainWindow::load_settings() {
 }
 
 void MainWindow::save_settings() {
-    if (!settings_store_) return;
+    if (!settings_store_ || !launch_.perf_report.empty()) return;  // benchmark runs leave settings alone
     const auto& s = player_.state();
-    if (player_.valid()) {
+    if (player_.valid() && volume_seen_) {  // before mpv reports its volume, state.volume is just 0
         settings_.volume = s.volume;
         if (settings_.remember_speed) settings_.speed = s.speed;
     }

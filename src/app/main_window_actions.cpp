@@ -21,7 +21,7 @@ enum MenuId { kMenuSpeed = 1, kMenuSubs, kMenuAudio, kMenuMore, kMenuPlaylist };
 // "More" menu tags.
 enum MoreTag : int64_t {
     kMoreOpenFile = 1, kMoreOpenFolder, kMoreAlwaysOnTop, kMoreMini, kMoreAbLoop, kMoreScreenshot,
-    kMoreScreenshotNoSubs, kMoreMediaInfo, kMoreShuffle, kMoreRepeat, kMoreRemaining, kMoreHwdec, kMoreBookmark,
+    kMoreScreenshotNoSubs, kMoreMediaInfo, kMoreShuffle, kMoreRepeat, kMoreRemaining, kMoreHwdec, kMoreBookmark, kMoreExportClip,
     kMoreCopySub,
 };
 
@@ -200,9 +200,16 @@ void MainWindow::execute(Action a) {
         break;
     }
     case Action::Playlist: open_menu_for(ui::ButtonId::Playlist, {}); break;
-    case Action::CaptureText: start_text_capture(); break;
+    case Action::CaptureText:
+        if (on_page()) {  // pages own the pointer: use the Text capture page instead of the overlay
+            switch_section(ui::Section::Ocr);
+            ocr_page_capture();
+        } else {
+            start_text_capture();
+        }
+        break;
     case Action::ExportClip: export_clip(); break;
-    case Action::Duplicates:
+    case Action::Duplicates: switch_section(ui::Section::Duplicates); break;
     case Action::Settings:
         osd(L"Coming soon", widen(std::string(core::action_name(a))));
         break;
@@ -300,6 +307,8 @@ void MainWindow::open_menu_for(ui::ButtonId id, const ui::RectF& anchor) {
             {L"Add bookmark", hint(shortcuts_, Action::AddBookmark), false, s.loaded, false, kMoreBookmark},
             {L"Show remaining time", L"", settings_.show_remaining_time, true, true, kMoreRemaining},
             {L"Hardware decoding", L"", settings_.hwdec, true, false, kMoreHwdec},
+            {L"Export clip (lossless)", hint(shortcuts_, Action::ExportClip), false,
+             s.loaded && mark_in_.has_value() && mark_out_.has_value(), true, kMoreExportClip},
             {L"Media info", hint(shortcuts_, Action::MediaInfo), false, s.loaded, false, kMoreMediaInfo},
         };
         break;
@@ -335,6 +344,7 @@ void MainWindow::on_menu_pick(int menu_id, int64_t tag) {
     case kMenuMore:
         switch (tag) {
         case kMoreOpenFile: execute(Action::OpenFile); break;
+        case kMoreExportClip: execute(Action::ExportClip); break;
         case kMoreOpenFolder: execute(Action::OpenFolder); break;
         case kMoreAlwaysOnTop: execute(Action::AlwaysOnTop); break;
         case kMoreMini: execute(Action::MiniPlayer); break;

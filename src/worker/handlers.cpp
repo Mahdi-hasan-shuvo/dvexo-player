@@ -166,7 +166,12 @@ void run_preview(PipeConnection& conn, int64_t id, const json& params) {
         }
         g_preview.open_path = path;
     }
-    auto frame = g_preview.grabber->grab_at(t);
+    // "exact": decode up to the requested moment (duplicate-finder thumbnails; keyframe seeks can
+    // land far away on files with sparse keyframes). Seek-bar scrubbing keeps fast keyframe seeks.
+    const bool exact = params.value("exact", false);
+    auto frame = g_preview.grabber->grab_at(t, exact);
+    if (frame && !exact && core::is_mostly_black(frame.value(), 24, 0.95))
+        frame = g_preview.grabber->grab_at(t, true);  // keyframe landed on an undecoded/black frame
     if (!frame) {
         g_preview.open_path.clear();
         send_event(conn, id, evt::kError, error_data(err::kFailed, frame.error()));

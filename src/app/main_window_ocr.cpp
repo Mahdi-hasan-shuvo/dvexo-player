@@ -4,6 +4,7 @@
 #include "app/main_window.h"
 
 #include "common/log.h"
+#include "common/strings.h"
 #include "ocr/ocr_service.h"
 
 #include <algorithm>
@@ -16,8 +17,10 @@ constexpr UINT WM_APP_OCR_DONE = WM_APP + 4;
 constexpr int kMenuOcr = 90;
 
 struct OcrOutcome {
+    bool for_page = false;
     std::wstring language;
     std::vector<std::wstring> lines;
+    std::vector<ui::RectF> boxes;
     std::wstring error;
 };
 
@@ -74,33 +77,44 @@ void MainWindow::on_region_selected(const ui::RectF& r) {
     osd(L"Reading\u2026", L"Text capture");
     auto frame = std::make_shared<core::RawFrame>(std::move(*capture_frame_));
     capture_frame_.reset();
-    ocr_thread_ = std::thread([frame, region, whole, hwnd = hwnd_] {
+    launch_ocr(frame, whole ? std::nullopt : std::optional<ocr::RectI>(region), false);
+}
+
+bool MainWindow::launch_ocr(std::shared_ptr<const core::RawFrame> frame, std::optional<ocr::RectI> region,
+                            bool for_page) {
+    if (ocr_thread_.joinable() || !frame) return false;
+    ocr_thread_ = std::thread([frame, region, for_page, hwnd = hwnd_] {
         auto* out = new OcrOutcome;
+        out->for_page = for_page;
         ocr::OcrService svc;
         ocr::OcrRequest req;
-        if (!whole) req.region = region;
-        req.languages = {L"bn", L"en"};   // Bangla first when installed
-        req.fallback_to_profile = true;  // otherwise whatever Windows has
+        req.region = region;
+        req.languages = {L"bn", L"en"};  // Bangla first when installed
+        req.fallback_to_profile = true; // otherwise whatever Windows has
         ocr::BgraImage img{frame->width, frame->height, frame->stride,
                            std::span<const uint8_t>(frame->bgra.data(), frame->bgra.size())};
         ocr::OcrFailure failure;
         auto res = svc.recognize(img, req, &failure);
         if (res) {
             out->language = res->language;
-            for (const auto& l : res->lines) out->lines.push_back(l.text);
-            if (out->lines.empty()) out->error = L"No text found in the selection.";
+            for (const auto& l : res->lines) {
+                out->lines.push_back(l.text);
+                out->boxes.push_back({l.box.x, l.box.y, l.box.w, l.box.h});
+            }
+            if (out->lines.empty()) out->error = region ? L"No text found in the selection." : L"No text found.";
         } else {
-            out->error = failure.install_steps.empty() ? std::wstring(res.error().begin(), res.error().end())
-                                                       : failure.install_steps;
+            out->error = failure.install_steps.empty() ? widen(res.error()) : failure.install_steps;
         }
-        PostMessageW(hwnd, WM_APP_OCR_DONE, 0, reinterpret_cast<LPARAM>(out));
+        if (!PostMessageW(hwnd, WM_APP_OCR_DONE, 0, reinterpret_cast<LPARAM>(out))) delete out;
     });
+    return true;
 }
 
 void MainWindow::on_ocr_done(LPARAM lp) {
     if (ocr_thread_.joinable()) ocr_thread_.join();
     std::unique_ptr<OcrOutcome> o(reinterpret_cast<OcrOutcome*>(lp));
-    show_ocr_result(o->language, o->lines, o->error);
+    if (o->for_page) on_page_ocr_done(o->language, o->lines, o->boxes, o->error);
+    else show_ocr_result(o->language, o->lines, o->error);
 }
 
 void MainWindow::show_ocr_result(const std::wstring& language, const std::vector<std::wstring>& lines,

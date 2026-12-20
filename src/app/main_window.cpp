@@ -20,6 +20,8 @@ constexpr UINT WM_APP_MPV = WM_APP + 1;
 constexpr UINT WM_APP_START_ENGINE = WM_APP + 2;
 constexpr UINT WM_APP_GFX_READY = WM_APP + 3;
 constexpr UINT WM_APP_OCR_DONE = WM_APP + 4;
+constexpr UINT WM_APP_WORKER_EVENT = WM_APP + 6, WM_APP_IMAGE_READY = WM_APP + 7, WM_APP_WORKER_SENT = WM_APP + 8,
+               WM_APP_OCR_LANGS = WM_APP + 9;
 constexpr UINT_PTR kTimerUi = 1, kTimerIdle = 2, kTimerOsd = 3, kTimerResume = 4, kTimerPerfExit = 5;
 constexpr const wchar_t* kVideoClass = L"DvexoVideoHost";
 
@@ -42,12 +44,16 @@ bool reduce_motion() {
 MainWindow::MainWindow(LaunchOptions options) : launch_(std::move(options)) { t_main_ = ms_since_process_start(); }
 
 MainWindow::~MainWindow() {
+    thumbs_.reset();
+    tasks_.reset();   // joins the background thread (it may be finishing a worker send)
+    worker_.reset();  // disconnects from worker.exe; the worker exits on its own when idle
     if (gfx_thread_.joinable()) gfx_thread_.join();
     if (ocr_thread_.joinable()) ocr_thread_.join();
     clip_cancel_ = true;
     if (clip_thread_.joinable()) clip_thread_.join();
     save_resume();
     player_.destroy();
+    sections_.reset();
     overlay_.reset();
     gfx_.reset();
 }
@@ -139,6 +145,10 @@ void MainWindow::on_graphics_ready(bool ok) {
     t_gfx_ready_ = ms_since_process_start();
     overlay_ = std::make_unique<ui::Overlay>(*gfx_);
     overlay_->set_reduce_motion(reduce_motion());
+    sections_ = std::make_unique<ui::SectionsView>(*gfx_);
+    sections_->set_reduce_motion(reduce_motion());
+    tasks_ = std::make_unique<TaskQueue>();
+    thumbs_ = std::make_unique<TaskQueue>();
     on_size();
     push_model();
     update_timers();
@@ -198,6 +208,7 @@ void MainWindow::on_size() {
     GetClientRect(hwnd_, &rc);
     if (video_) MoveWindow(video_, 0, 0, rc.right, rc.bottom, TRUE);
     if (overlay_) overlay_->resize(dip(rc.right), dip(rc.bottom));
+    if (sections_) sections_->resize(dip(rc.right), dip(rc.bottom));
 }
 
 void MainWindow::on_mpv_events() {
@@ -205,6 +216,7 @@ void MainWindow::on_mpv_events() {
     const uint32_t ch = player_.process_events();
     if (ch == core::kChangedNone) return;
     const auto& s = player_.state();
+    if (ch & core::kChangedVolume) volume_seen_ = true;
     if (ch & core::kChangedFile) {
         const bool show_video = s.loaded && (s.has_video || s.is_image);
         ShowWindow(video_, show_video ? SW_SHOWNA : SW_HIDE);
@@ -223,6 +235,10 @@ void MainWindow::on_mpv_events() {
         }
     }
     if ((ch & core::kChangedRestart) && launch_.perf_full) perf_on_restart();
+    if (on_page() && (ch & (core::kChangedFile | core::kChangedFirstFrame))) {
+        if (sections_->section() == ui::Section::Audio) refresh_audio_meta();
+        if (sections_->section() == ui::Section::Ocr) push_ocr_page();
+    }
     if (ch & core::kChangedEnded) on_playback_ended();
     update_shell_integration(ch);
     if (ch & core::kChangedPause) update_timers();
@@ -262,6 +278,7 @@ void MainWindow::push_model() {
     vm.mark_out = mark_out_;
     for (const auto& c : s.chapters) vm.chapter_marks.push_back(c.time);
     overlay_->set_model(vm);
+    push_audio_page();
 
     std::wstring title = vm.has_media ? vm.title + L" \u2014 DVEXO Player" : L"DVEXO Player";
     wchar_t cur[512];
@@ -273,7 +290,9 @@ void MainWindow::update_timers() {
     const auto& s = player_.state();
     const bool playing = s.loaded && !s.paused;
     // Time readout refresh only while the chrome is visible and media is playing.
-    if (playing && overlay_ && overlay_->chrome_visible()) SetTimer(hwnd_, kTimerUi, 250, nullptr);
+    const bool audio_page = sections_ && sections_->section() == ui::Section::Audio;
+    if (playing && overlay_ && ((overlay_->chrome_visible() && !on_page()) || audio_page))
+        SetTimer(hwnd_, kTimerUi, 250, nullptr);
     else KillTimer(hwnd_, kTimerUi);
     if (playing) SetTimer(hwnd_, kTimerResume, 15000, nullptr);
     else KillTimer(hwnd_, kTimerResume);
@@ -282,6 +301,7 @@ void MainWindow::update_timers() {
     else {
         KillTimer(hwnd_, kTimerIdle);
         if (overlay_) overlay_->show_chrome(true);
+        sync_nav_chrome(true);
     }
 }
 
@@ -293,6 +313,7 @@ void MainWindow::poke_chrome() {
     }
     if (!overlay_->chrome_visible()) {
         overlay_->show_chrome(true);
+        sync_nav_chrome(true);
         push_model();
     }
     update_timers();
@@ -307,9 +328,12 @@ void MainWindow::on_timer(UINT_PTR id) {
         POINT pt;
         GetCursorPos(&pt);
         ScreenToClient(hwnd_, &pt);
-        const bool over_chrome = overlay_ && overlay_->hit_chrome(dip(pt.x), dip(pt.y));
+        const bool over_chrome = overlay_ && (overlay_->hit_chrome(dip(pt.x), dip(pt.y)) ||
+                                              (sections_ && sections_->hit_test(dip(pt.x), dip(pt.y))));
+        if (on_page()) break;  // pages keep the cursor; the player chrome is underneath anyway
         if (s.loaded && !s.paused && !over_chrome && !overlay_->menu_open() && !overlay_->is_dragging()) {
             overlay_->show_chrome(false);
+            sync_nav_chrome(false);
             KillTimer(hwnd_, kTimerUi);
             RECT rc;
             GetClientRect(hwnd_, &rc);
@@ -377,6 +401,12 @@ void MainWindow::on_key(WPARAM vk, bool down) {
         overlay_->close_menu();
         return;
     }
+    // Ctrl+1..4: sections.
+    if (c.ctrl && !c.alt && !c.shift && vk >= '1' && vk <= '4' && sections_ && !mini_) {
+        switch_section(static_cast<ui::Section>(vk - '1'));
+        return;
+    }
+    if (on_page_key(vk, c.ctrl)) return;
     const core::Action a = shortcuts_.lookup(c);
     if (a != core::Action::None) execute(a);
     else if (vk == VK_HOME && player_.state().loaded) player_.seek_absolute(0, false);  // "start over"
@@ -390,16 +420,53 @@ void MainWindow::on_mouse_move(float x, float y) {
         TrackMouseEvent(&t);
         mouse_tracking_ = true;
     }
+    if (on_page()) {
+        on_section_event(sections_->pointer_move(x, y));
+        return;
+    }
     POINT p{static_cast<LONG>(x), static_cast<LONG>(y)};
     if (p.x != last_mouse_.x || p.y != last_mouse_.y) {  // ignore synthetic moves (e.g. ShowCursor)
         last_mouse_ = p;
         poke_chrome();
     }
+    if (sections_) sections_->pointer_move(x, y);  // nav hover
     if (overlay_) on_ui_event(overlay_->pointer_move(x, y));
 }
 
 void MainWindow::on_mouse_button(UINT msg, float x, float y) {
     if (!overlay_) return;
+    if (on_page()) {
+        if (overlay_->menu_open() && msg == WM_LBUTTONDOWN) {  // popovers (speed menu) sit above pages
+            on_ui_event(overlay_->pointer_down(x, y));
+            return;
+        }
+        if (overlay_->menu_open() && msg == WM_LBUTTONUP) {
+            on_ui_event(overlay_->pointer_up(x, y));
+            return;
+        }
+        if (msg == WM_LBUTTONDOWN || msg == WM_LBUTTONDBLCLK) {
+            SetCapture(hwnd_);
+            on_section_event(sections_->pointer_down(x, y));
+        } else if (msg == WM_LBUTTONUP) {
+            ReleaseCapture();
+            on_section_event(sections_->pointer_up(x, y));
+        }
+        return;
+    }
+    // Player section: a press on the nav belongs to the nav.
+    if ((msg == WM_LBUTTONDOWN || msg == WM_LBUTTONDBLCLK) && sections_ && sections_->hit_test(x, y) &&
+        !overlay_->menu_open()) {
+        nav_pressed_ = true;
+        SetCapture(hwnd_);
+        sections_->pointer_down(x, y);
+        return;
+    }
+    if (msg == WM_LBUTTONUP && nav_pressed_) {
+        nav_pressed_ = false;
+        ReleaseCapture();
+        on_section_event(sections_->pointer_up(x, y));
+        return;
+    }
     poke_chrome();
     switch (msg) {
     case WM_LBUTTONDOWN:
@@ -426,6 +493,10 @@ void MainWindow::on_mouse_button(UINT msg, float x, float y) {
 }
 
 void MainWindow::on_wheel(float x, float y, float delta) {
+    if (on_page()) {
+        if (!(overlay_ && overlay_->menu_open())) sections_->wheel(x, y, delta);
+        return;
+    }
     poke_chrome();
     if (!overlay_) return;
     auto ev = overlay_->wheel_over_volume(x, y, delta);
@@ -476,6 +547,7 @@ void MainWindow::on_ui_event(const ui::UiEvent& ev) {
 
 void MainWindow::set_fullscreen(bool on) {
     if (on == fullscreen_) return;
+    if (on && on_page()) switch_section(ui::Section::Player);
     if (mini_) set_mini_player(false);
     fullscreen_ = on;
     if (on) {
@@ -494,6 +566,7 @@ void MainWindow::set_fullscreen(bool on) {
         SetWindowPos(hwnd_, nullptr, 0, 0, 0, 0,
                      SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_FRAMECHANGED | SWP_NOOWNERZORDER);
     }
+    if (sections_) sections_->set_nav_enabled(!fullscreen_ && !mini_);
     push_model();
 }
 
@@ -505,6 +578,7 @@ void MainWindow::set_always_on_top(bool on) {
 
 void MainWindow::set_mini_player(bool on) {
     if (on == mini_) return;
+    if (on && on_page()) switch_section(ui::Section::Player);
     if (fullscreen_) set_fullscreen(false);
     mini_ = on;
     if (on) {
@@ -528,6 +602,7 @@ void MainWindow::set_mini_player(bool on) {
         SetWindowPos(hwnd_, settings_.always_on_top ? HWND_TOPMOST : HWND_NOTOPMOST, 0, 0, 0, 0,
                      SWP_NOMOVE | SWP_NOSIZE | SWP_FRAMECHANGED);
     }
+    if (sections_) sections_->set_nav_enabled(!fullscreen_ && !mini_);
     push_model();
 }
 
@@ -564,6 +639,10 @@ LRESULT MainWindow::handle(UINT msg, WPARAM wp, LPARAM lp) {
     case WM_APP_GFX_READY: on_graphics_ready(wp != 0); return 0;
     case WM_APP_OCR_DONE: on_ocr_done(lp); return 0;
     case WM_APP + 5: on_clip_done(lp); return 0;
+    case WM_APP_WORKER_EVENT: on_worker_event(reinterpret_cast<worker::WorkerEvent*>(lp)); return 0;
+    case WM_APP_WORKER_SENT: on_worker_sent(lp); return 0;
+    case WM_APP_IMAGE_READY: on_image_ready(lp); return 0;
+    case WM_APP_OCR_LANGS: on_ocr_langs(lp); return 0;
     case WM_APP + 50:  // automation hook (tests/integration): wParam = core::Action
         if (wp > 0 && wp < static_cast<WPARAM>(core::Action::kCount)) execute(static_cast<core::Action>(wp));
         return 0;
@@ -600,6 +679,7 @@ LRESULT MainWindow::handle(UINT msg, WPARAM wp, LPARAM lp) {
     case WM_MOUSELEAVE:
         mouse_tracking_ = false;
         if (overlay_) overlay_->pointer_leave();
+        if (sections_) sections_->pointer_leave();
         return 0;
     case WM_LBUTTONDOWN:
     case WM_LBUTTONUP:
@@ -625,6 +705,10 @@ LRESULT MainWindow::handle(UINT msg, WPARAM wp, LPARAM lp) {
     case WM_SETCURSOR:
         if (LOWORD(lp) == HTCLIENT && cursor_hidden_) {
             SetCursor(nullptr);
+            return TRUE;
+        }
+        if (LOWORD(lp) == HTCLIENT && sections_ && sections_->hover_clickable()) {
+            SetCursor(LoadCursorW(nullptr, IDC_HAND));
             return TRUE;
         }
         break;

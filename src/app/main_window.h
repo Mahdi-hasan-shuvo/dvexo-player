@@ -13,9 +13,16 @@
 #include "platform/smtc.h"
 #include "platform/taskbar.h"
 #include "ui/graphics.h"
+#include "ocr/ocr_types.h"
 #include "ui/overlay.h"
+#include "ui/sections.h"
 
 #include <atomic>
+#include <condition_variable>
+#include <deque>
+#include <functional>
+#include <map>
+#include <mutex>
 #include <thread>
 #include <filesystem>
 #include <memory>
@@ -23,9 +30,32 @@
 #include <string>
 #include <vector>
 
+#include <nlohmann/json.hpp>
 #include <windows.h>
 
+namespace dvexo::worker {
+class WorkerClient;
+struct WorkerEvent;
+}  // namespace dvexo::worker
+
 namespace dvexo::app {
+
+// One background thread (COM MTA) for blocking work the UI must not wait on: worker IPC sends,
+// image decodes, OCR language queries. Tasks run in order; the destructor drains nothing.
+class TaskQueue {
+public:
+    TaskQueue();
+    ~TaskQueue();
+    void post(std::function<void()> fn);
+
+private:
+    void run();
+    std::mutex mu_;
+    std::condition_variable cv_;
+    std::deque<std::function<void()>> q_;
+    bool stop_ = false;
+    std::thread thread_;
+};
 
 struct LaunchOptions {
     std::vector<std::filesystem::path> files;
@@ -100,6 +130,36 @@ private:
     [[nodiscard]] ui::RectF video_rect() const;  // where the video is drawn (DIPs)
     void show_ocr_result(const std::wstring& language, const std::vector<std::wstring>& lines,
                          const std::wstring& error);
+    bool launch_ocr(std::shared_ptr<const core::RawFrame> frame, std::optional<ocr::RectI> region, bool for_page);
+
+    // main_window_sections.cpp: section navigation and the Duplicates / Text capture / Audio pages.
+    void switch_section(ui::Section s);
+    [[nodiscard]] bool on_page() const { return sections_ && sections_->on_page(); }
+    void on_section_event(const ui::SectionEvent& ev);
+    bool on_page_key(WPARAM vk, bool ctrl);
+    void on_worker_event(worker::WorkerEvent* ev);
+    void on_image_ready(LPARAM lp);
+    void worker_send(std::string type, nlohmann::json params, std::function<void(int64_t)> on_sent = {});
+    void worker_send_kind(std::string type, nlohmann::json params, int kind, int64_t key = 0);
+    void on_worker_sent(LPARAM lp);
+    void on_ocr_langs(LPARAM lp);
+    void dupes_choose_and_scan();
+    void dupes_start_scan(std::vector<std::filesystem::path> roots);
+    void dupes_on_progress(const nlohmann::json& d);
+    void dupes_on_result(const nlohmann::json& d);
+    void dupes_on_action_result(const nlohmann::json& d);
+    void dupes_request_thumbs();
+    void dupes_confirm_recycle(std::vector<std::pair<int, int>> items);
+    void push_dupes();
+    void ocr_page_capture();
+    void ocr_page_open_image();
+    void ocr_page_run();
+    void on_page_ocr_done(const std::wstring& language, const std::vector<std::wstring>& lines,
+                          const std::vector<ui::RectF>& boxes, const std::wstring& error);
+    void push_ocr_page();
+    void refresh_audio_meta();
+    void push_audio_page();
+    void sync_nav_chrome(bool shown);
 
     // main_window_media.cpp
     void play_index(size_t index);
@@ -119,6 +179,50 @@ private:
     std::unique_ptr<ui::Graphics> gfx_pending_;  // being prepared on gfx_thread_
     std::thread gfx_thread_;
     std::unique_ptr<ui::Overlay> overlay_;
+    std::unique_ptr<ui::SectionsView> sections_;
+    bool nav_pressed_ = false;  // player section: a press that started on the nav
+    std::unique_ptr<TaskQueue> tasks_;   // worker IPC + user-initiated decodes (short, in order)
+    std::unique_ptr<TaskQueue> thumbs_;  // duplicate thumbnails (bulk, replaced on each scan)
+    bool cancel_pending_ = false;
+    std::shared_ptr<worker::WorkerClient> worker_;
+
+    // Duplicate finder (results from worker.exe; files are only touched through dupes.action).
+    struct DupFile {
+        std::filesystem::path path;
+        std::string kind;  // video | image
+        uint64_t size = 0;
+        double duration = 0;
+        int width = 0, height = 0;
+        int64_t bitrate = 0;
+        int64_t thumb_key = 0;
+        bool thumb_requested = false;
+        bool removed = false, failed = false;
+        std::wstring status;
+    };
+    struct DupGroup {
+        std::string match;  // exact | similar_video | similar_image
+        double distance = 0;
+        int best = 0;
+        std::vector<DupFile> items;
+        [[nodiscard]] bool is_video() const;
+    };
+    std::vector<DupGroup> dup_groups_;
+    ui::DupesVm dupes_vm_;
+    std::vector<std::filesystem::path> scan_roots_;
+    int64_t scan_req_ = -1, action_req_ = -1;
+    std::vector<int> dup_view_map_;  // page group index -> dup_groups_ index
+    std::vector<std::pair<int, int>> pending_recycle_;
+    int64_t next_thumb_key_ = 1ll << 32;
+
+    // Text capture page.
+    std::shared_ptr<const core::RawFrame> ocr_page_frame_;
+    ui::OcrVm ocr_vm_;
+    std::optional<ocr::RectI> ocr_page_region_;
+    bool ocr_langs_requested_ = false;
+
+    // Audio page.
+    std::wstring audio_artist_, audio_album_, audio_format_;
+    bool audio_art_ = false;
     core::MpvPlayer player_;
     core::Playlist playlist_;
     std::unique_ptr<core::MediaStore> store_;
@@ -139,6 +243,7 @@ private:
     core::ShortcutMap shortcuts_ = core::ShortcutMap::defaults();
     std::atomic<bool> mpv_wakeup_pending_{false};
     bool engine_started_ = false;
+    bool volume_seen_ = false;  // mpv has reported the volume at least once
     bool gfx_deferred_ = false;
     std::vector<std::filesystem::path> pending_open_;
 
