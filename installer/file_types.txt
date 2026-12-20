@@ -1,0 +1,12 @@
+# Canonical list of file extensions DVEXO Player opens, by family.
+# Single source for the installer (tools/package.ps1 turns it into installer/generated_types.iss).
+# src/platform/file_types.h mirrors it as constexpr data; tests/unit/platform checks they are equal.
+# Format: "<family>: ext ext ext" (lowercase, no dot). Lines starting with # are comments.
+
+video: mp4 m4v mkv webm avi mov wmv flv ts m2ts mts mpg mpeg vob 3gp ogv rm rmvb asf divx
+audio: mp3 flac wav m4a aac ogg opus wma alac ape aiff aif wv mka
+image: jpg jpeg png gif bmp webp tif tiff heic heif avif ico jxr
+
+# Video extensions that get the Explorer thumbnail provider (thumbhost.dll). Must equal
+# dvexo::shellext::kVideoExtensions in shellext/thumbhost_ids.h (checked by the same test).
+thumbnails: mp4 m4v mkv webm avi mov wmv flv ts m2ts mts mpg mpeg 3gp ogv

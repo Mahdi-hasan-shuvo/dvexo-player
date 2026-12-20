@@ -1,0 +1,109 @@
+DVEXO Player - Third-party notices
+===================================
+
+DVEXO Player is proprietary software. It includes or uses the third-party components listed
+below, each under its own license. Components under the GNU Lesser General Public License (LGPL)
+are dynamically linked (separate DLL files), and you may replace them with your own modified
+build of the same interface.
+
+-------------------------------------------------------------------------------
+libmpv (mpv media player library)                                    LGPL-2.1-or-later
+-------------------------------------------------------------------------------
+File: libmpv-2.dll
+Project: https://mpv.io  -  source: https://github.com/mpv-player/mpv
+Version: mpv git commit af46702b05, built with -Dgpl=false (LGPL configuration).
+Binary build: zhongfly/mpv-winbuild, package "mpv-dev-lgpl-x86_64" (release of 2026-12-19),
+https://github.com/zhongfly/mpv-winbuild/releases
+
+Corresponding source, as required by the LGPL:
+  - mpv: https://github.com/mpv-player/mpv/tree/af46702b05
+  - build scripts and the exact versions of every bundled library (including FFmpeg):
+    https://github.com/zhongfly/mpv-winbuild (the release page of the build named above lists them)
+  On request we also provide the complete corresponding source on a physical medium or by download
+  for at least three years from the date we distributed this version. TODO(owner): contact address.
+
+Full license text: licenses\LGPL-2.1.txt
+(https://www.gnu.org/licenses/old-licenses/lgpl-2.1.html)
+
+-------------------------------------------------------------------------------
+FFmpeg                                                               LGPL-3.0-or-later
+-------------------------------------------------------------------------------
+Included inside libmpv-2.dll (statically linked into that DLL, which is itself dynamically
+linked by DVEXO Player). Configured without --enable-gpl and without --enable-nonfree.
+Project: https://ffmpeg.org  -  source: see the mpv-winbuild release above for the exact commit.
+Full license text: licenses\LGPL-3.0.txt, plus licenses\GPL-3.0.txt which it incorporates
+(https://www.gnu.org/licenses/lgpl-3.0.html).
+
+Other libraries inside libmpv-2.dll (for example libass, HarfBuzz, FreeType, FriBidi,
+libplacebo, dav1d, zlib) are under LGPL, BSD, MIT, ISC, FreeType (FTL) or zlib licenses; the
+mpv-winbuild release lists each one and its version. TODO(owner): attach the generated full list
+before release (Q2 in QUESTIONS.md).
+
+-------------------------------------------------------------------------------
+SQLite                                                               Public domain
+-------------------------------------------------------------------------------
+https://sqlite.org/copyright.html - "Anyone is free to copy, modify, publish, use, compile, sell,
+or distribute the original SQLite code, either in source code form or as a compiled binary, for
+any purpose, commercial or non-commercial, and by any means."
+
+-------------------------------------------------------------------------------
+xxHash                                                               BSD-2-Clause
+-------------------------------------------------------------------------------
+Copyright (c) 2012-2021 Yann Collet. All rights reserved.
+
+Redistribution and use in source and binary forms, with or without modification, are permitted
+provided that the following conditions are met:
+
+* Redistributions of source code must retain the above copyright notice, this list of
+  conditions and the following disclaimer.
+* Redistributions in binary form must reproduce the above copyright notice, this list of
+  conditions and the following disclaimer in the documentation and/or other materials provided
+  with the distribution.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND ANY EXPRESS OR
+IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND
+FITNESS FOR A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR
+CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
+DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
+DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER
+IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT
+OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+-------------------------------------------------------------------------------
+JSON for Modern C++ (nlohmann/json)                                  MIT
+-------------------------------------------------------------------------------
+Copyright (c) 2013-2025 Niels Lohmann
+
+-------------------------------------------------------------------------------
+Windows Implementation Libraries (WIL)                               MIT
+-------------------------------------------------------------------------------
+Copyright (c) Microsoft Corporation.
+
+MIT License (applies to nlohmann/json and WIL above):
+
+Permission is hereby granted, free of charge, to any person obtaining a copy of this software and
+associated documentation files (the "Software"), to deal in the Software without restriction,
+including without limitation the rights to use, copy, modify, merge, publish, distribute,
+sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all copies or
+substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT
+NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
+NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM,
+DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT
+OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
+-------------------------------------------------------------------------------
+Inter (typeface)                                                     SIL Open Font License 1.1
+-------------------------------------------------------------------------------
+Copyright (c) 2016 The Inter Project Authors (https://github.com/rsms/inter)
+Full text: licenses\Inter-OFL.txt
+
+-------------------------------------------------------------------------------
+Noto Sans Bengali (typeface)                                         SIL Open Font License 1.1
+-------------------------------------------------------------------------------
+Copyright 2022 The Noto Project Authors (https://github.com/notofonts/bengali)
+Full text: licenses\NotoSansBengali-OFL.txt
