@@ -4,6 +4,8 @@
 #include "common/log.h"
 #include "common/paths.h"
 #include "common/strings.h"
+#include "platform/file_types.h"
+#include "platform/jump_list.h"
 
 #include <algorithm>
 #include <fstream>
@@ -24,20 +26,11 @@ double ms_since_start_media() {
     return static_cast<double>(to64(now) - to64(create)) / 10000.0;
 }
 
-constexpr const wchar_t* kMediaExts[] = {
-    // video
-    L"mp4", L"m4v", L"mkv", L"webm", L"avi", L"mov", L"wmv", L"flv", L"ts", L"m2ts", L"mts", L"mpg", L"mpeg",
-    L"vob", L"3gp", L"ogv", L"rm", L"rmvb", L"asf", L"divx",
-    // audio
-    L"mp3", L"flac", L"wav", L"m4a", L"aac", L"ogg", L"opus", L"wma", L"alac", L"ape", L"aiff", L"wv", L"mka",
-    // image
-    L"jpg", L"jpeg", L"png", L"gif", L"bmp", L"webp", L"tif", L"tiff", L"heic", L"heif", L"avif"};
 
 } // namespace
 
 bool MainWindow::is_media_file(const std::filesystem::path& p) {
-    const std::wstring ext = extension_of(p.wstring());
-    return std::any_of(std::begin(kMediaExts), std::end(kMediaExts), [&](const wchar_t* e) { return ext == e; });
+    return platform::is_media_file(p.wstring());
 }
 
 void MainWindow::load_settings() {
@@ -115,14 +108,13 @@ void MainWindow::play_path(const std::filesystem::path& file) {
     if (!settings_.remember_speed && std::abs(player_.state().speed - 1.0) > 1e-3) player_.set_speed(1.0);
     player_.load(file, start);
     store_->add_recent(file);
-    SHAddToRecentDocs(SHARD_PATHW, file.c_str());
+    platform::add_recent(file);
     push_model();
 }
 
 void MainWindow::on_file_loaded() {
     if (pending_resume_) {
-        overlay_->flash_osd(ui::format_time(*pending_resume_), L"Resumed \u00B7 press Home to start over");
-        SetTimer(hwnd_, 3, 100, nullptr);
+        osd(ui::format_time(*pending_resume_), L"Resumed \u00B7 press Home to start over");
         pending_resume_.reset();
     }
     update_timers();
@@ -133,8 +125,7 @@ void MainWindow::on_playback_ended() {
     const auto& s = player_.state();
     if (store_ && !s.path.empty()) store_->forget_position(s.path);
     if (!player_.last_end_error().empty()) {
-        overlay_->flash_osd(L"Can't play this file", widen(player_.last_end_error()));
-        SetTimer(hwnd_, 3, 100, nullptr);
+        osd(L"Can't play this file", widen(player_.last_end_error()));
     }
     if (!settings_.autoplay_next) return;
     if (auto n = playlist_.next(false)) {
@@ -160,7 +151,9 @@ void MainWindow::open_dialog(bool folder) {
     else opts |= FOS_ALLOWMULTISELECT;
     dlg->SetOptions(opts);
     std::wstring media_spec;
-    for (const wchar_t* e : kMediaExts) media_spec += std::wstring(media_spec.empty() ? L"" : L";") + L"*." + e;
+    for (auto fam : platform::kAllFamilies)
+        for (auto e : platform::extensions(fam))
+            media_spec += std::wstring(media_spec.empty() ? L"" : L";") + L"*." + std::wstring(e);
     const COMDLG_FILTERSPEC filters[] = {{L"Media files", media_spec.c_str()}, {L"All files", L"*.*"}};
     if (!folder) dlg->SetFileTypes(2, filters);
     if (dlg->Show(hwnd_) != S_OK) return;

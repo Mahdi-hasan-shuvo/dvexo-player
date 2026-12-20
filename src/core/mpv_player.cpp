@@ -194,9 +194,9 @@ uint32_t MpvPlayer::handle_event(const mpv_event& e) {
     case MPV_EVENT_PLAYBACK_RESTART:
         if (first_frame_pending_) {
             first_frame_pending_ = false;
-            return kChangedSeek | kChangedFirstFrame;
+            return kChangedSeek | kChangedRestart | kChangedFirstFrame;
         }
-        return kChangedSeek;
+        return kChangedSeek | kChangedRestart;
     case MPV_EVENT_END_FILE: {
         const auto* ef = static_cast<const mpv_event_end_file*>(e.data);
         state_.loaded = false;

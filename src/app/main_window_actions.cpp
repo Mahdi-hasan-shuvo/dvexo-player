@@ -51,24 +51,18 @@ std::wstring track_label(const core::Track& t) {
 } // namespace
 
 void MainWindow::show_speed_osd() {
-    overlay_->flash_osd(ui::format_speed(player_.state().speed), L"Speed");
-    SetTimer(hwnd_, 3, 100, nullptr);
+    osd(ui::format_speed(player_.state().speed), L"Speed");
 }
 
 void MainWindow::show_volume_osd() {
     const auto& s = player_.state();
-    overlay_->flash_osd(s.mute ? L"Muted" : std::format(L"{:.0f}%", s.volume),
+    osd(s.mute ? L"Muted" : std::format(L"{:.0f}%", s.volume),
                         s.volume > 100 && !s.mute ? L"Volume boost" : L"Volume");
-    SetTimer(hwnd_, 3, 100, nullptr);
 }
 
 void MainWindow::execute(Action a) {
     if (!overlay_) return;
     const auto& s = player_.state();
-    auto osd = [this](const std::wstring& t, const std::wstring& c = {}) {
-        overlay_->flash_osd(t, c);
-        SetTimer(hwnd_, 3, 100, nullptr);
-    };
     switch (a) {
     case Action::None: break;
     case Action::PlayPause:
@@ -96,14 +90,12 @@ void MainWindow::execute(Action a) {
     case Action::SpeedDown: {
         const double v = next_speed(s.speed, a == Action::SpeedUp);
         player_.set_speed(v);
-        overlay_->flash_osd(ui::format_speed(v), L"Speed");
-        SetTimer(hwnd_, 3, 100, nullptr);
+        osd(ui::format_speed(v), L"Speed");
         break;
     }
     case Action::SpeedReset:
         player_.set_speed(1.0);
-        overlay_->flash_osd(ui::format_speed(1.0), L"Speed");
-        SetTimer(hwnd_, 3, 100, nullptr);
+        osd(ui::format_speed(1.0), L"Speed");
         break;
     case Action::VolumeUp:
     case Action::VolumeDown: {
@@ -225,8 +217,7 @@ void MainWindow::cycle_track(core::TrackType type) {
     for (const auto& t : s.tracks)
         if (t.type == type) list.push_back(&t);
     if (list.empty()) {
-        overlay_->flash_osd(L"None", type == core::TrackType::Sub ? L"Subtitles" : L"Audio");
-        SetTimer(hwnd_, 3, 100, nullptr);
+        osd(L"None", type == core::TrackType::Sub ? L"Subtitles" : L"Audio");
         return;
     }
     // Order: track1 → track2 → ... → off (subs only) → track1.
@@ -248,8 +239,7 @@ void MainWindow::cycle_track(core::TrackType type) {
         player_.select_track(type, list[static_cast<size_t>(next)]->id);
         label = track_label(*list[static_cast<size_t>(next)]);
     }
-    overlay_->flash_osd(label, type == core::TrackType::Sub ? L"Subtitles" : L"Audio");
-    SetTimer(hwnd_, 3, 100, nullptr);
+    osd(label, type == core::TrackType::Sub ? L"Subtitles" : L"Audio");
 }
 
 void MainWindow::open_menu_for(ui::ButtonId id, const ui::RectF& anchor) {
@@ -353,8 +343,7 @@ void MainWindow::on_menu_pick(int menu_id, int64_t tag) {
         case kMoreHwdec:
             settings_.hwdec = !settings_.hwdec;
             player_.set_hwdec(settings_.hwdec);
-            overlay_->flash_osd(settings_.hwdec ? L"On" : L"Off", L"Hardware decoding");
-            SetTimer(hwnd_, 3, 100, nullptr);
+            osd(settings_.hwdec ? L"On" : L"Off", L"Hardware decoding");
             break;
         }
         break;
@@ -378,8 +367,7 @@ void MainWindow::screenshot(bool with_subs) {
     for (int i = 2; std::filesystem::exists(file) && i < 1000; ++i)
         file = dir / std::format(L"{} {} ({}).png", stem, safe_t, i);
     player_.screenshot_to_file(file, with_subs);
-    overlay_->flash_osd(L"Saved", L"Screenshot \u00B7 Pictures\\DVEXO");
-    SetTimer(hwnd_, 3, 100, nullptr);
+    osd(L"Saved", L"Screenshot \u00B7 Pictures\\DVEXO");
 }
 
 void MainWindow::show_media_info() {

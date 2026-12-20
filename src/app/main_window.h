@@ -9,6 +9,9 @@
 #include "core/playlist.h"
 #include "core/settings.h"
 #include "core/shortcuts.h"
+#include "platform/single_instance.h"
+#include "platform/smtc.h"
+#include "platform/taskbar.h"
 #include "ui/graphics.h"
 #include "ui/overlay.h"
 
@@ -28,17 +31,20 @@ struct LaunchOptions {
     std::vector<std::filesystem::path> files;
     std::filesystem::path perf_report;  // --perf-report <file>: write startup metrics as JSON
     bool perf_exit = false;             // --perf-exit: quit after first frame (or 3 s idle)
+    bool perf_full = false;             // --perf-full: + 10 s playback CPU/RAM and 10 seek latencies
 };
 
 class MainWindow {
 public:
-    static constexpr const wchar_t* kClassName = L"DvexoPlayerWindow";
+    static constexpr const wchar_t* kClassName = platform::kMainWindowClass;
 
     explicit MainWindow(LaunchOptions options);
     ~MainWindow();
     bool create(int show_cmd);
     void open_files(const std::vector<std::filesystem::path>& files);  // also used by forwarded launches
     HWND hwnd() const { return hwnd_; }
+    void notify_previous_crash();  // friendly note after an unexpected exit
+    void osd(const std::wstring& text, const std::wstring& caption = {});  // null-safe OSD badge
 
 private:
     static LRESULT CALLBACK wnd_proc(HWND, UINT, WPARAM, LPARAM);
@@ -65,6 +71,10 @@ private:
     void set_mini_player(bool on);
     void apply_dark_title_bar();
     void write_perf_report();
+    // main_window_perf.cpp: scripted benchmark used by tests/perf.
+    void perf_on_first_frame();
+    void perf_on_restart();
+    void perf_step();
     float dip(int px) const;
 
     // main_window_actions.cpp
@@ -77,6 +87,11 @@ private:
     void screenshot(bool with_subs);
     void show_media_info();
     void copy_text_to_clipboard(const std::wstring& text);
+
+    // Windows integration (SMTC, taskbar), updated from on_mpv_events.
+    void init_shell_integration();
+    void update_shell_integration(uint32_t changed);
+    void on_media_button(platform::MediaButton b);
 
     // main_window_media.cpp
     void play_index(size_t index);
@@ -99,6 +114,10 @@ private:
     core::MpvPlayer player_;
     core::Playlist playlist_;
     std::unique_ptr<core::MediaStore> store_;
+    std::unique_ptr<platform::MediaControls> smtc_;
+    std::unique_ptr<platform::Taskbar> taskbar_;
+    platform::ThumbIcons thumb_icons_{};
+    std::optional<std::pair<std::wstring, std::wstring>> pending_osd_;
     std::unique_ptr<core::SettingsStore> settings_store_;
     core::Settings settings_;
     core::ShortcutMap shortcuts_ = core::ShortcutMap::defaults();
@@ -123,6 +142,11 @@ private:
     double t_main_ = 0, t_gfx_ready_ = 0;
     double t_window_shown_ = 0, t_engine_ready_ = 0, t_open_called_ = 0, t_first_frame_ = 0;
     bool perf_written_ = false;
+    int perf_stage_ = 0;
+    double perf_cpu_start_ = 0, perf_wall_start_ = 0, perf_cpu_percent_ = 0;
+    double perf_play_pws_mb_ = 0, perf_play_private_mb_ = 0;
+    double perf_seek_sent_ = 0;
+    std::vector<double> perf_seek_ms_;
 };
 
 } // namespace dvexo::app

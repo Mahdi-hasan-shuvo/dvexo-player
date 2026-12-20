@@ -138,6 +138,12 @@ void MainWindow::on_graphics_ready(bool ok) {
     on_size();
     push_model();
     update_timers();
+    init_shell_integration();
+    if (pending_osd_) {
+        auto [t, c] = std::move(*pending_osd_);
+        pending_osd_.reset();
+        osd(t, c);
+    }
 }
 
 void MainWindow::apply_dark_title_bar() {
@@ -164,6 +170,7 @@ void MainWindow::start_engine() {
         // mpv thread: coalesce wakeups into one posted message.
         if (!mpv_wakeup_pending_.exchange(true)) PostMessageW(hwnd_, WM_APP_MPV, 0, 0);
     });
+    if (!launch_.perf_report.empty()) settings_.resume_playback = false;  // comparable benchmark runs
     if (!st) {
         log::error("player init failed: {}", st.error());
         MessageBoxW(hwnd_, widen("The playback engine could not start: " + st.error()).c_str(), L"DVEXO Player",
@@ -179,7 +186,7 @@ void MainWindow::start_engine() {
     pending_open_.clear();
     if (files.empty()) files = launch_.files;
     if (!files.empty()) open_files(files);
-    else if (launch_.perf_exit) SetTimer(hwnd_, kTimerPerfExit, 1500, nullptr);
+    else if (launch_.perf_exit) SetTimer(hwnd_, kTimerPerfExit, 3000, nullptr);  // idle memory after 3 s
 }
 
 void MainWindow::on_size() {
@@ -207,10 +214,13 @@ void MainWindow::on_mpv_events() {
         if (t_first_frame_ == 0) {
             t_first_frame_ = ms_since_process_start();
             log::info("first frame at {:.1f} ms (open called at {:.1f})", t_first_frame_, t_open_called_);
-            if (!launch_.perf_report.empty()) SetTimer(hwnd_, kTimerPerfExit, launch_.perf_exit ? 1500 : 10, nullptr);
+            if (launch_.perf_full) perf_on_first_frame();
+            else if (!launch_.perf_report.empty()) SetTimer(hwnd_, kTimerPerfExit, launch_.perf_exit ? 1500 : 10, nullptr);
         }
     }
+    if ((ch & core::kChangedRestart) && launch_.perf_full) perf_on_restart();
     if (ch & core::kChangedEnded) on_playback_ended();
+    update_shell_integration(ch);
     if (ch & core::kChangedPause) update_timers();
     if (ch & (core::kChangedPause | core::kChangedFile | core::kChangedVolume | core::kChangedSpeed |
               core::kChangedTracks | core::kChangedChapters | core::kChangedLoop | core::kChangedSeek))
@@ -312,6 +322,10 @@ void MainWindow::on_timer(UINT_PTR id) {
         if (!overlay_ || !overlay_->tick(now_ms())) KillTimer(hwnd_, kTimerOsd);
         break;
     case kTimerResume: save_resume(); break;
+    case 6 /*kTimerPerfStep*/:
+        KillTimer(hwnd_, 6);
+        perf_step();
+        break;
     case kTimerPerfExit:
         KillTimer(hwnd_, kTimerPerfExit);
         write_perf_report();
@@ -337,6 +351,12 @@ void MainWindow::write_perf_report() {
         << "  \"working_set_mb\": " << pmc.WorkingSetSize / 1048576.0 << ",\n"
         << "  \"private_mb\": " << pmc.PrivateUsage / 1048576.0 << ",\n"
         << "  \"private_working_set_mb\": " << pmc.PrivateWorkingSetSize / 1048576.0 << ",\n"
+        << "  \"playback_cpu_percent\": " << perf_cpu_percent_ << ",\n"
+        << "  \"playback_private_working_set_mb\": " << perf_play_pws_mb_ << ",\n"
+        << "  \"playback_private_mb\": " << perf_play_private_mb_ << ",\n"
+        << "  \"seek_ms\": [";
+    for (size_t i = 0; i < perf_seek_ms_.size(); ++i) out << (i ? ", " : "") << perf_seek_ms_[i];
+    out << "],\n"
         << "  \"hwdec\": \"" << player_.state().hwdec_current << "\"\n"
         << "}\n";
 }
@@ -510,6 +530,11 @@ LRESULT CALLBACK MainWindow::wnd_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
 }
 
 LRESULT MainWindow::handle(UINT msg, WPARAM wp, LPARAM lp) {
+    if (smtc_ && smtc_->handle_message(msg, wp, lp)) return 0;
+    if (taskbar_ && msg == platform::Taskbar::button_created_message()) {
+        taskbar_->on_button_created();
+        return 0;
+    }
     const float mx = dip(GET_X_LPARAM(lp)), my = dip(GET_Y_LPARAM(lp));
     switch (msg) {
     case WM_CREATE: on_create(); return 0;
@@ -547,13 +572,9 @@ LRESULT MainWindow::handle(UINT msg, WPARAM wp, LPARAM lp) {
         on_key(wp, true);
         return 0;
     case WM_APPCOMMAND:
-        switch (GET_APPCOMMAND_LPARAM(lp)) {
-        case APPCOMMAND_MEDIA_PLAY_PAUSE: execute(core::Action::PlayPause); return TRUE;
-        case APPCOMMAND_MEDIA_PLAY: player_.set_pause(false); return TRUE;
-        case APPCOMMAND_MEDIA_PAUSE: player_.set_pause(true); return TRUE;
-        case APPCOMMAND_MEDIA_NEXTTRACK: execute(core::Action::Next); return TRUE;
-        case APPCOMMAND_MEDIA_PREVIOUSTRACK: execute(core::Action::Previous); return TRUE;
-        case APPCOMMAND_MEDIA_STOP: execute(core::Action::Stop); return TRUE;
+        if (auto b = platform::media_button_from_appcommand(lp)) {
+            on_media_button(*b);
+            return TRUE;
         }
         break;
     case WM_MOUSEMOVE: on_mouse_move(mx, my); return 0;
@@ -604,25 +625,22 @@ LRESULT MainWindow::handle(UINT msg, WPARAM wp, LPARAM lp) {
         SetForegroundWindow(hwnd_);
         return 0;
     }
-    case WM_COPYDATA: {
-        // Forwarded launch from a second instance: UTF-16, NUL-separated paths (see platform).
-        const auto* cds = reinterpret_cast<const COPYDATASTRUCT*>(lp);
-        if (cds->dwData == 0x44565850 /*'DVXP'*/ && cds->cbData >= sizeof(wchar_t)) {
-            const wchar_t* p = static_cast<const wchar_t*>(cds->lpData);
-            const size_t count = cds->cbData / sizeof(wchar_t);
-            std::vector<std::filesystem::path> files;
-            for (size_t i = 0; i < count;) {
-                size_t len = wcsnlen(p + i, count - i);
-                if (len) files.emplace_back(std::wstring(p + i, len));
-                i += len + 1;
-            }
-            if (IsIconic(hwnd_)) ShowWindow(hwnd_, SW_RESTORE);
-            SetForegroundWindow(hwnd_);
-            open_files(files);
+    case WM_COPYDATA:
+        if (auto args = platform::decode_copydata(reinterpret_cast<const COPYDATASTRUCT*>(lp))) {
+            platform::bring_to_front(hwnd_);
+            std::vector<std::filesystem::path> files(args->begin(), args->end());
+            if (!files.empty()) open_files(files);
             return TRUE;
         }
         break;
-    }
+    case WM_COMMAND:
+        if (auto tb = platform::Taskbar::thumb_button_from_command(wp)) {
+            on_media_button(*tb == platform::ThumbButton::Previous ? platform::MediaButton::Previous
+                            : *tb == platform::ThumbButton::Next   ? platform::MediaButton::Next
+                                                                   : platform::MediaButton::PlayPause);
+            return 0;
+        }
+        break;
     case WM_ACTIVATEAPP:
         if (!wp && cursor_hidden_) {
             cursor_hidden_ = false;
@@ -630,6 +648,7 @@ LRESULT MainWindow::handle(UINT msg, WPARAM wp, LPARAM lp) {
         }
         break;
     case WM_CLOSE:
+        if (smtc_) smtc_->clear();
         save_resume();
         save_settings();
         DestroyWindow(hwnd_);

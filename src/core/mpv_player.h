@@ -80,6 +80,7 @@ enum Changed : uint32_t {
     kChangedSeek = 1u << 10,
     kChangedCache = 1u << 11,
     kChangedFirstFrame = 1u << 12,  // first video frame displayed for the current file
+    kChangedRestart = 1u << 13,     // playback (re)started after a load or seek: frame is on screen
 };
 
 struct PlayerOptions {
