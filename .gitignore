@@ -7,3 +7,4 @@
 *.user
 /tests/samples/generated/
 /.code-review-graph/
+__pycache__/

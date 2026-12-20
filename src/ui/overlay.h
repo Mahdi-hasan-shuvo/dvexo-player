@@ -23,13 +23,15 @@ struct MenuItem {
     bool checked = false;
     bool enabled = true;
     bool separator_before = false;
-    int64_t tag = 0;  // opaque value for the app
+    int64_t tag = 0;   // opaque value for the app
+    bool info = false; // read-only content row (e.g. recognized text): full-contrast, not pickable
 };
 
 struct Menu {
     int id = 0;  // app-defined
     std::wstring title;
     std::vector<MenuItem> items;
+    float width = 0;  // 0 = tokens::size::popover_w
 };
 
 struct ViewModel {
@@ -57,7 +59,10 @@ struct ViewModel {
 };
 
 struct UiEvent {
-    enum class Kind { None, Button, SeekTo, SeekPreview, SeekPreviewEnd, Volume, MenuPick, MenuDismiss } kind = Kind::None;
+    enum class Kind {
+        None, Button, SeekTo, SeekPreview, SeekPreviewEnd, Volume, MenuPick, MenuDismiss, RegionSelected,
+        RegionCancelled
+    } kind = Kind::None;
     ButtonId button = ButtonId::None;
     double value = 0;  // seconds for seeks, 0..200 for volume
     int menu_id = 0;
@@ -87,6 +92,12 @@ public:
     [[nodiscard]] bool menu_open() const { return menu_.has_value(); }
     void set_preview_image(const uint8_t* bgra, int w, int h, int stride);  // thumbnail for hover time
 
+    // Region selection over `area` (the video rectangle, DIPs). Ends with RegionSelected (anchor =
+    // chosen rect; whole area on Enter/double-click) or RegionCancelled (Esc / click outside).
+    void begin_region_select(const RectF& area, const std::wstring& hint);
+    [[nodiscard]] bool selecting() const { return selecting_; }
+    UiEvent region_key(unsigned vk);  // Enter / Esc while selecting
+
     // Input (DIPs). Returns what happened; the app maps it to actions.
     UiEvent pointer_move(float x, float y);
     UiEvent pointer_down(float x, float y);
@@ -114,6 +125,7 @@ private:
     void draw_menu();
     void draw_empty();
     void draw_preview();
+    void draw_select();
     [[nodiscard]] RectF seek_rect() const;   // in window coordinates
     [[nodiscard]] RectF volume_rect() const; // in window coordinates
     [[nodiscard]] double seek_time_at(float x) const;
@@ -124,7 +136,12 @@ private:
     [[nodiscard]] int menu_row_at(float x, float y) const;
 
     Graphics& g_;
-    std::unique_ptr<Layer> top_, bottom_, osd_, menu_layer_, empty_, preview_;
+    std::unique_ptr<Layer> top_, bottom_, osd_, menu_layer_, empty_, preview_, select_;
+    bool selecting_ = false;
+    bool select_drag_ = false;
+    RectF select_area_;
+    float sel_x0_ = 0, sel_y0_ = 0, sel_x1_ = 0, sel_y1_ = 0;
+    std::wstring select_hint_;
     float w_ = 0, h_ = 0;
     ViewModel vm_;
     bool chrome_shown_ = true;

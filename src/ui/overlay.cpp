@@ -11,7 +11,7 @@ namespace t = tokens;
 
 namespace {
 
-constexpr int kZEmpty = 0, kZTop = 10, kZBottom = 20, kZPreview = 30, kZOsd = 40, kZMenu = 50;
+constexpr int kZEmpty = 0, kZTop = 10, kZBottom = 20, kZPreview = 30, kZOsd = 40, kZSelect = 45, kZMenu = 50;
 
 void fill_round(Graphics& g, ID2D1DeviceContext* dc, const RectF& r, float radius, const t::Rgba& c) {
     dc->FillRoundedRectangle(D2D1::RoundedRect(r.d2d(), radius, radius), g.brush(c));
@@ -66,6 +66,8 @@ Overlay::Overlay(Graphics& g) : g_(g) {
     bottom_ = std::make_unique<Layer>(g, kZBottom);
     preview_ = std::make_unique<Layer>(g, kZPreview);
     osd_ = std::make_unique<Layer>(g, kZOsd);
+    select_ = std::make_unique<Layer>(g, kZSelect);
+    select_->set_visible(false);
     menu_layer_ = std::make_unique<Layer>(g, kZMenu);
     osd_->fade_to(0.0f, 0);
     menu_layer_->set_visible(false);
@@ -79,6 +81,7 @@ void Overlay::resize(float w, float h) {
     w_ = w;
     h_ = h;
     empty_->set_bounds({0, 0, w, h});
+    select_->set_bounds({0, 0, w, h});
     top_->set_bounds({0, 0, w, t::size::top_layer_h});
     const float bh = std::min(t::size::bottom_layer_h, h);
     bottom_->set_bounds({0, h - bh, w, bh});
@@ -392,7 +395,7 @@ void Overlay::open_menu(const Menu& menu, const RectF& anchor) {
     float h = t::space::s2 * 2 + title_h;
     for (const auto& it : menu.items) h += t::size::row_h + (it.separator_before ? 9.0f : 0.0f);
     h = std::min(h, h_ - 2 * t::space::s4);
-    const float w = t::size::popover_w;
+    const float w = std::min(menu.width > 0 ? menu.width : t::size::popover_w, w_ - 2 * t::space::s2);
     float x = std::clamp(anchor.x + anchor.w / 2 - w / 2, t::space::s2, std::max(t::space::s2, w_ - w - t::space::s2));
     float y = anchor.y - h - t::space::s2;
     if (y < t::space::s2) y = anchor.bottom() + t::space::s2;
@@ -452,14 +455,15 @@ void Overlay::draw_menu() {
                 y += 9.0f;
             }
             const RectF row{card.x + 4, y, card.w - 8, t::size::row_h};
-            if (static_cast<int>(i) == menu_hover_ && it.enabled)
+            if (static_cast<int>(i) == menu_hover_ && it.enabled && !it.info)
                 fill_round(g_, dc, row, t::radius::md, t::color::surface_raised);
             if (it.checked)
                 draw_icon(g_, dc, Icon::Check, row.x + 8, row.y + 8, t::size::icon, t::color::accent);
-            const auto& c = !it.enabled ? t::color::text_faint : t::color::text;
+            const auto& c = it.info ? t::color::text : !it.enabled ? t::color::text_faint : t::color::text;
             const float detail_w = it.detail.empty() ? 0.0f : 80.0f;
-            draw_text(g_, dc, it.label, it.checked ? t::type::body_strong : t::type::body, row.x + 36, row.y + 9,
-                      row.w - 44 - detail_w, c);
+            const float lx = it.info ? row.x + 12 : row.x + 36;
+            draw_text(g_, dc, it.label, it.checked ? t::type::body_strong : t::type::body, lx, row.y + 9,
+                      row.right() - 8 - detail_w - lx, c);
             if (!it.detail.empty())
                 draw_text(g_, dc, it.detail, t::type::caption, row.right() - 8 - detail_w, row.y + 10, detail_w,
                           t::color::text_faint, DWRITE_TEXT_ALIGNMENT_TRAILING);
@@ -512,6 +516,15 @@ void Overlay::draw_preview() {
 
 UiEvent Overlay::pointer_move(float x, float y) {
     UiEvent ev;
+    if (selecting_) {
+        if (select_drag_) {
+            sel_x1_ = std::clamp(x, select_area_.x, select_area_.right());
+            sel_y1_ = std::clamp(y, select_area_.y, select_area_.bottom());
+            draw_select();
+            g_.commit();
+        }
+        return ev;
+    }
     if (menu_) {
         int row = menu_row_at(x, y);
         if (row != menu_hover_) {
@@ -559,6 +572,20 @@ UiEvent Overlay::pointer_move(float x, float y) {
 }
 
 UiEvent Overlay::pointer_down(float x, float y) {
+    if (selecting_) {
+        if (!select_area_.contains(x, y)) {
+            selecting_ = false;
+            select_->set_visible(false);
+            g_.commit();
+            return {UiEvent::Kind::RegionCancelled};
+        }
+        select_drag_ = true;
+        sel_x0_ = sel_x1_ = x;
+        sel_y0_ = sel_y1_ = y;
+        draw_select();
+        g_.commit();
+        return {};
+    }
     if (menu_) {
         int row = menu_row_at(x, y);
         if (row < 0) {
@@ -586,9 +613,21 @@ UiEvent Overlay::pointer_down(float x, float y) {
 }
 
 UiEvent Overlay::pointer_up(float x, float y) {
+    if (selecting_ && select_drag_) {
+        select_drag_ = false;
+        RectF r{std::min(sel_x0_, sel_x1_), std::min(sel_y0_, sel_y1_), std::abs(sel_x1_ - sel_x0_),
+                std::abs(sel_y1_ - sel_y0_)};
+        if (r.w < 6 || r.h < 6) return {};  // a click, not a drag: keep selecting
+        selecting_ = false;
+        select_->set_visible(false);
+        g_.commit();
+        UiEvent ev{UiEvent::Kind::RegionSelected};
+        ev.anchor = r;
+        return ev;
+    }
     if (menu_) {
         int row = menu_row_at(x, y);
-        if (row >= 0 && menu_->items[static_cast<size_t>(row)].enabled) {
+        if (row >= 0 && menu_->items[static_cast<size_t>(row)].enabled && !menu_->items[static_cast<size_t>(row)].info) {
             UiEvent ev{UiEvent::Kind::MenuPick, ButtonId::None, 0, menu_->id,
                        menu_->items[static_cast<size_t>(row)].tag};
             close_menu();
@@ -614,6 +653,61 @@ UiEvent Overlay::pointer_up(float x, float y) {
     pressed_ = ButtonId::None;
     if (b && b->id == was) return {UiEvent::Kind::Button, b->id, 0, 0, 0, to_window(*b)};
     return {};
+}
+
+void Overlay::begin_region_select(const RectF& area, const std::wstring& hint) {
+    close_menu();
+    selecting_ = true;
+    select_drag_ = false;
+    select_area_ = area;
+    select_hint_ = hint;
+    sel_x0_ = sel_x1_ = sel_y0_ = sel_y1_ = 0;
+    select_->set_visible(true);
+    select_->fade_to(1.0f, 0);
+    draw_select();
+    g_.commit();
+}
+
+UiEvent Overlay::region_key(unsigned vk) {
+    if (!selecting_) return {};
+    if (vk == VK_RETURN) {
+        selecting_ = false;
+        select_->set_visible(false);
+        g_.commit();
+        UiEvent ev{UiEvent::Kind::RegionSelected};
+        ev.anchor = select_area_;
+        return ev;
+    }
+    if (vk == VK_ESCAPE) {
+        selecting_ = false;
+        select_->set_visible(false);
+        g_.commit();
+        return {UiEvent::Kind::RegionCancelled};
+    }
+    return {};
+}
+
+void Overlay::draw_select() {
+    select_->draw([&](ID2D1DeviceContext* dc) {
+        const RectF sel{std::min(sel_x0_, sel_x1_), std::min(sel_y0_, sel_y1_), std::abs(sel_x1_ - sel_x0_),
+                        std::abs(sel_y1_ - sel_y0_)};
+        const bool has = sel.w > 0 && sel.h > 0;
+        auto* dim = g_.brush(t::hex(0x000000, 0.45f));
+        if (!has) {
+            dc->FillRectangle(D2D1::RectF(0, 0, w_, h_), dim);
+        } else {  // dim everything except the selection
+            dc->FillRectangle(D2D1::RectF(0, 0, w_, sel.y), dim);
+            dc->FillRectangle(D2D1::RectF(0, sel.bottom(), w_, h_), dim);
+            dc->FillRectangle(D2D1::RectF(0, sel.y, sel.x, sel.bottom()), dim);
+            dc->FillRectangle(D2D1::RectF(sel.right(), sel.y, w_, sel.bottom()), dim);
+            dc->DrawRectangle(sel.d2d(), g_.brush(t::color::accent), t::size::focus_ring);
+        }
+        const float tw = text_width(g_, select_hint_, t::type::body) + 2 * t::space::s4;
+        const RectF chip{(w_ - tw) / 2, t::space::s5, tw, 36};
+        fill_round(g_, dc, chip, t::radius::md, t::color::overlay_scrim);
+        draw_text(g_, dc, select_hint_, t::type::body, chip.x, chip.y + 9, chip.w, t::color::text,
+                  DWRITE_TEXT_ALIGNMENT_CENTER);
+    });
 }
 
 void Overlay::pointer_leave() {

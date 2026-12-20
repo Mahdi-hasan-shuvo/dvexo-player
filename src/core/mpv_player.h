@@ -83,6 +83,11 @@ enum Changed : uint32_t {
     kChangedRestart = 1u << 13,     // playback (re)started after a load or seek: frame is on screen
 };
 
+struct RawFrame {
+    int width = 0, height = 0, stride = 0;
+    std::vector<uint8_t> bgra;  // top-down, alpha 255
+};
+
 struct PlayerOptions {
     bool hwdec = true;
     double volume = 100.0;
@@ -130,6 +135,8 @@ public:
     void screenshot_to_file(const std::filesystem::path& file, bool with_subs);
     void set_hwdec(bool enabled);
     void dump_cache(double start, double end, const std::filesystem::path& out);  // lossless clip
+    // Current frame at full source resolution (synchronous, a few ms). For OCR and frame export.
+    std::optional<RawFrame> screenshot_raw(bool with_subs);
 
     // Raw escape hatches (UTF-8).
     void command(std::initializer_list<const char*> args);

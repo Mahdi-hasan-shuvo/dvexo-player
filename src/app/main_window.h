@@ -93,6 +93,14 @@ private:
     void update_shell_integration(uint32_t changed);
     void on_media_button(platform::MediaButton b);
 
+    // main_window_ocr.cpp: text capture from the current frame.
+    void start_text_capture();
+    void on_region_selected(const ui::RectF& r);
+    void on_ocr_done(LPARAM result);
+    [[nodiscard]] ui::RectF video_rect() const;  // where the video is drawn (DIPs)
+    void show_ocr_result(const std::wstring& language, const std::vector<std::wstring>& lines,
+                         const std::wstring& error);
+
     // main_window_media.cpp
     void play_index(size_t index);
     void play_path(const std::filesystem::path& file);
@@ -118,6 +126,10 @@ private:
     std::unique_ptr<platform::Taskbar> taskbar_;
     platform::ThumbIcons thumb_icons_{};
     std::optional<std::pair<std::wstring, std::wstring>> pending_osd_;
+    std::optional<core::RawFrame> capture_frame_;
+    bool capture_resume_ = false;  // we paused for capture: resume on cancel
+    std::vector<std::wstring> ocr_lines_;
+    std::thread ocr_thread_;
     std::unique_ptr<core::SettingsStore> settings_store_;
     core::Settings settings_;
     core::ShortcutMap shortcuts_ = core::ShortcutMap::defaults();

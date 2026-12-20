@@ -437,4 +437,42 @@ void MpvPlayer::dump_cache(double start, double end, const std::filesystem::path
     command({"dump-cache", s.c_str(), e.c_str(), p.c_str()});
 }
 
+std::optional<RawFrame> MpvPlayer::screenshot_raw(bool with_subs) {
+    if (!mpv_) return std::nullopt;
+    const char* args[] = {"screenshot-raw", with_subs ? "subtitles" : "video", "bgra", nullptr};
+    mpv_node res{};
+    if (mpv_command_ret(mpv_, args, &res) < 0) return std::nullopt;
+    RawFrame f;
+    const mpv_byte_array* data = nullptr;
+    std::string format;
+    for_each_map(res, [&](std::string_view k, const mpv_node& v) {
+        if (k == "w") f.width = static_cast<int>(node_int(v));
+        else if (k == "h") f.height = static_cast<int>(node_int(v));
+        else if (k == "stride") f.stride = static_cast<int>(node_int(v));
+        else if (k == "format") format = node_str(v);
+        else if (k == "data" && v.format == MPV_FORMAT_BYTE_ARRAY) data = v.u.ba;
+    });
+    std::optional<RawFrame> out;
+    if (data && f.width > 0 && f.height > 0 && f.stride >= f.width * 4 &&
+        data->size >= static_cast<size_t>(f.stride) * f.height) {
+        // Repack tightly; force alpha to 255 (bgr0 / bgra both have B,G,R first).
+        f.bgra.resize(static_cast<size_t>(f.width) * f.height * 4);
+        const auto* src = static_cast<const uint8_t*>(data->data);
+        for (int y = 0; y < f.height; ++y) {
+            const uint8_t* row = src + static_cast<size_t>(y) * f.stride;
+            uint8_t* dst = f.bgra.data() + static_cast<size_t>(y) * f.width * 4;
+            for (int x = 0; x < f.width; ++x) {
+                dst[x * 4 + 0] = row[x * 4 + 0];
+                dst[x * 4 + 1] = row[x * 4 + 1];
+                dst[x * 4 + 2] = row[x * 4 + 2];
+                dst[x * 4 + 3] = 255;
+            }
+        }
+        f.stride = f.width * 4;
+        out = std::move(f);
+    }
+    mpv_free_node_contents(&res);
+    return out;
+}
+
 } // namespace dvexo::core

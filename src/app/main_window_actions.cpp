@@ -200,7 +200,7 @@ void MainWindow::execute(Action a) {
         break;
     }
     case Action::Playlist: open_menu_for(ui::ButtonId::Playlist, {}); break;
-    case Action::CaptureText:
+    case Action::CaptureText: start_text_capture(); break;
     case Action::ExportClip:
     case Action::Duplicates:
     case Action::Settings:
@@ -322,6 +322,16 @@ void MainWindow::on_menu_pick(int menu_id, int64_t tag) {
     case kMenuSubs: player_.select_track(core::TrackType::Sub, tag); break;
     case kMenuAudio: player_.select_track(core::TrackType::Audio, tag); break;
     case kMenuPlaylist: play_index(static_cast<size_t>(tag)); break;
+    case 90 /*kMenuOcr*/: {
+        std::wstring text;
+        for (size_t i = 0; i < ocr_lines_.size(); ++i) {
+            if (i) text += tag == 2 ? L" " : L"\r\n";
+            text += ocr_lines_[i];
+        }
+        copy_text_to_clipboard(text);
+        osd(L"Copied", tag == 2 ? L"Text as one line" : L"Text");
+        break;
+    }
     case kMenuMore:
         switch (tag) {
         case kMoreOpenFile: execute(Action::OpenFile); break;

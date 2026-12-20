@@ -19,6 +19,7 @@ namespace {
 constexpr UINT WM_APP_MPV = WM_APP + 1;
 constexpr UINT WM_APP_START_ENGINE = WM_APP + 2;
 constexpr UINT WM_APP_GFX_READY = WM_APP + 3;
+constexpr UINT WM_APP_OCR_DONE = WM_APP + 4;
 constexpr UINT_PTR kTimerUi = 1, kTimerIdle = 2, kTimerOsd = 3, kTimerResume = 4, kTimerPerfExit = 5;
 constexpr const wchar_t* kVideoClass = L"DvexoVideoHost";
 
@@ -42,6 +43,7 @@ MainWindow::MainWindow(LaunchOptions options) : launch_(std::move(options)) { t_
 
 MainWindow::~MainWindow() {
     if (gfx_thread_.joinable()) gfx_thread_.join();
+    if (ocr_thread_.joinable()) ocr_thread_.join();
     save_resume();
     player_.destroy();
     overlay_.reset();
@@ -365,6 +367,10 @@ void MainWindow::on_key(WPARAM vk, bool down) {
     if (!down) return;
     core::KeyChord c{static_cast<uint16_t>(vk), (GetKeyState(VK_CONTROL) & 0x8000) != 0,
                      (GetKeyState(VK_SHIFT) & 0x8000) != 0, (GetKeyState(VK_MENU) & 0x8000) != 0};
+    if (overlay_ && overlay_->selecting()) {
+        on_ui_event(overlay_->region_key(static_cast<unsigned>(vk)));
+        return;
+    }
     if (overlay_ && overlay_->menu_open() && vk == VK_ESCAPE) {
         overlay_->close_menu();
         return;
@@ -457,6 +463,12 @@ void MainWindow::on_ui_event(const ui::UiEvent& ev) {
         break;
     case K::MenuPick: on_menu_pick(ev.menu_id, ev.tag); break;
     case K::MenuDismiss: break;
+    case K::RegionSelected: on_region_selected(ev.anchor); break;
+    case K::RegionCancelled:
+        capture_frame_.reset();
+        if (capture_resume_) player_.set_pause(false);
+        capture_resume_ = false;
+        break;
     }
 }
 
@@ -548,6 +560,10 @@ LRESULT MainWindow::handle(UINT msg, WPARAM wp, LPARAM lp) {
         return 0;
     }
     case WM_APP_GFX_READY: on_graphics_ready(wp != 0); return 0;
+    case WM_APP_OCR_DONE: on_ocr_done(lp); return 0;
+    case WM_APP + 50:  // automation hook (tests/integration): wParam = core::Action
+        if (wp > 0 && wp < static_cast<WPARAM>(core::Action::kCount)) execute(static_cast<core::Action>(wp));
+        return 0;
     case WM_APP_MPV: on_mpv_events(); return 0;
     case WM_SIZE: on_size(); return 0;
     case WM_DPICHANGED: {
