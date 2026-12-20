@@ -1,3 +1,3 @@
-# Placeholder until the module lands.
-add_library(dvexo_clip INTERFACE)
-target_include_directories(dvexo_clip INTERFACE "${PROJECT_SOURCE_DIR}/src")
+# Clip export planning (pure logic). Execution through mpv lives in the app.
+dvexo_library(dvexo_clip clip_plan.cpp)
+target_link_libraries(dvexo_clip PUBLIC dvexo_common)
