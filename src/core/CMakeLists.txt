@@ -8,7 +8,8 @@ dvexo_library(dvexo_core
     playlist.cpp
     media_store.cpp
     settings.cpp
-    shortcuts.cpp)
+    shortcuts.cpp
+    clip_export.cpp)
 target_link_libraries(dvexo_core
     PUBLIC dvexo_common
     PRIVATE mpv::libmpv unofficial::sqlite3::sqlite3 nlohmann_json::nlohmann_json)

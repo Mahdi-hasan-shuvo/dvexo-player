@@ -130,6 +130,10 @@ private:
     bool capture_resume_ = false;  // we paused for capture: resume on cancel
     std::vector<std::wstring> ocr_lines_;
     std::thread ocr_thread_;
+    std::thread clip_thread_;
+    std::atomic<bool> clip_cancel_{false};
+    void export_clip();
+    void on_clip_done(LPARAM result);
     std::unique_ptr<core::SettingsStore> settings_store_;
     core::Settings settings_;
     core::ShortcutMap shortcuts_ = core::ShortcutMap::defaults();

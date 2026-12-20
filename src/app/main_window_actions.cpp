@@ -201,7 +201,7 @@ void MainWindow::execute(Action a) {
     }
     case Action::Playlist: open_menu_for(ui::ButtonId::Playlist, {}); break;
     case Action::CaptureText: start_text_capture(); break;
-    case Action::ExportClip:
+    case Action::ExportClip: export_clip(); break;
     case Action::Duplicates:
     case Action::Settings:
         osd(L"Coming soon", widen(std::string(core::action_name(a))));

@@ -44,6 +44,8 @@ MainWindow::MainWindow(LaunchOptions options) : launch_(std::move(options)) { t_
 MainWindow::~MainWindow() {
     if (gfx_thread_.joinable()) gfx_thread_.join();
     if (ocr_thread_.joinable()) ocr_thread_.join();
+    clip_cancel_ = true;
+    if (clip_thread_.joinable()) clip_thread_.join();
     save_resume();
     player_.destroy();
     overlay_.reset();
@@ -561,6 +563,7 @@ LRESULT MainWindow::handle(UINT msg, WPARAM wp, LPARAM lp) {
     }
     case WM_APP_GFX_READY: on_graphics_ready(wp != 0); return 0;
     case WM_APP_OCR_DONE: on_ocr_done(lp); return 0;
+    case WM_APP + 5: on_clip_done(lp); return 0;
     case WM_APP + 50:  // automation hook (tests/integration): wParam = core::Action
         if (wp > 0 && wp < static_cast<WPARAM>(core::Action::kCount)) execute(static_cast<core::Action>(wp));
         return 0;
