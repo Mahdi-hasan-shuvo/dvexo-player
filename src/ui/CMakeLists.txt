@@ -1,3 +1,7 @@
-# Placeholder until the module lands.
-add_library(dvexo_ui INTERFACE)
-target_include_directories(dvexo_ui INTERFACE "${PROJECT_SOURCE_DIR}/src")
+dvexo_library(dvexo_ui
+    graphics.cpp
+    icons.cpp
+    overlay.cpp)
+target_link_libraries(dvexo_ui
+    PUBLIC dvexo_common WIL::WIL d2d1 dwrite dcomp
+    PRIVATE d3d11 dxgi)

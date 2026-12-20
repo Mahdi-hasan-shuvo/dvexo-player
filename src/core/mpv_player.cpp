@@ -94,7 +94,12 @@ Status MpvPlayer::create(void* wid, const PlayerOptions& o, std::function<void()
     opt("cursor-autohide", "no");
     opt("idle", "yes");
     opt("keep-open", "yes");  // stay on the last frame; the app decides what plays next
-    opt("vo", "gpu-next,gpu");
+    opt("vo", o.vo);
+    if (!o.cache_dir.empty()) {
+        opt("gpu-shader-cache", "yes");
+        opt("gpu-shader-cache-dir", path_arg(o.cache_dir));
+        opt("icc-cache-dir", path_arg(o.cache_dir));
+    }
     opt("gpu-api", "d3d11");
     opt("d3d11-flip", "yes");
     opt("hwdec", o.hwdec ? "auto-safe" : "no");

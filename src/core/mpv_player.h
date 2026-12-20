@@ -87,6 +87,8 @@ struct PlayerOptions {
     double volume = 100.0;
     double volume_max = 200.0;
     std::filesystem::path fonts_dir;  // bundled fonts for libass (Bangla subtitles)
+    std::filesystem::path cache_dir;  // GPU shader cache (saves shader compiles on every launch)
+    std::string vo = "gpu-next,gpu";
     std::string sub_font = "Inter";
     std::string extra_log_level = "warn";
 };
