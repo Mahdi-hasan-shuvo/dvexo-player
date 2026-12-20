@@ -12,8 +12,10 @@ IncludeBlocks: Regroup
 IncludeCategories:
   - Regex: '^"'
     Priority: 1
-  - Regex: '^<(windows|winrt|wil|d2d|dwrite|dcomp|d3d|dxgi|shl|shobj|propsys|thumbcache)'
+  - Regex: '^<windows\.h>'
     Priority: 3
+  - Regex: '^<(winrt|wil|d2d|dwrite|dcomp|d3d|dxgi|shl|shobj|shellapi|sddl|propsys|thumbcache|dwmapi|psapi|objbase|windowsx|mpv)'
+    Priority: 4
   - Regex: '^<'
     Priority: 2
 SortIncludes: CaseSensitive
