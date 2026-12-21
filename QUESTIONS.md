@@ -23,7 +23,7 @@ Each entry: question, options, default chosen, files affected. Resolve with the 
 - **Files:** `src/ocr/tesseract_backend.*`, `src/app/main_window_sections.cpp`.
 
 ## Q5. Section pages without a reference design (Text capture, Audio & Mini)
-- **Context:** the brief asked for the OCR and Audio/Mini pages to follow files in `Reference-ui/`, but that folder contains only `duplicate_finder.html`.
+- **Context:** the brief asked for the OCR and Audio/Mini pages to follow files in `Reference-ui/`, and `ocr_text_capture.html` and `main_video_player.html` are there. The first version of this entry wrongly said they were missing, so the Text capture page was built without its reference. There is no file for Audio & Mini.
 - **Options:** (a) keep the layouts built from the design system and the duplicate-finder reference (header, segmented controls, cards); (b) supply reference files and restyle these two pages to match.
 - **Default chosen:** (a).
 - **Files:** `src/ui/sections.cpp` (`draw_ocr`, `draw_audio`).

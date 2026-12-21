@@ -62,6 +62,7 @@ SourceDir={#StageDir}
 OutputDir={#OutputDir}
 OutputBaseFilename=DvexoPlayer-{#AppVersion}-setup-x64
 UninstallDisplayName={#AppName}
+SetupIconFile={#SourcePath}\..\src\app\assets\app.ico
 UninstallDisplayIcon={app}\player.exe
 ; Calls SHChangeNotify(SHCNE_ASSOCCHANGED) after install and uninstall.
 ChangesAssociations=yes

@@ -3,9 +3,12 @@
 #include "common/log.h"
 
 #include <algorithm>
+#include <cmath>
+#include <cstdint>
 
 #include <d3d11.h>
 #include <dxgi1_3.h>
+#include <wil/resource.h>
 
 namespace dvexo::ui {
 
@@ -165,6 +168,35 @@ void Graphics::reorder() {
         root_->AddVisual(l->visual_.get(), TRUE, prev);  // each one above the previous
         prev = l->visual_.get();
     }
+}
+
+void Graphics::draw_app_icon(ID2D1DeviceContext* dc, float x, float y, float size) {
+    // Pick the stored size at or above what is needed, so it is only ever scaled down.
+    const int need = static_cast<int>(std::ceil(size * scale()));
+    int px = 256;
+    for (int s : {128, 64, 48, 40, 32, 24, 20, 16})
+        if (s >= need) px = s;
+    auto& bmp = app_icons_[px];
+    if (!bmp) {
+        wil::unique_hicon icon(static_cast<HICON>(
+            LoadImageW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(1), IMAGE_ICON, px, px, LR_DEFAULTCOLOR)));
+        ICONINFO info{};
+        if (!icon || !GetIconInfo(icon.get(), &info)) return;
+        wil::unique_hbitmap color(info.hbmColor), mask(info.hbmMask);
+        BITMAPINFO bi{};
+        bi.bmiHeader = {sizeof(BITMAPINFOHEADER), px, -px, 1, 32, BI_RGB};
+        std::vector<uint8_t> bgra(static_cast<size_t>(px) * px * 4);
+        wil::unique_hdc_window screen(GetDC(nullptr));
+        if (!GetDIBits(screen.get(), color.get(), 0, static_cast<UINT>(px), bgra.data(), &bi, DIB_RGB_COLORS)) return;
+        for (size_t i = 0; i < bgra.size(); i += 4)  // straight alpha to premultiplied
+            for (size_t c = 0; c < 3; ++c) bgra[i + c] = static_cast<uint8_t>(bgra[i + c] * bgra[i + 3] / 255);
+        const auto props = D2D1::BitmapProperties1(
+            D2D1_BITMAP_OPTIONS_NONE, D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED));
+        const auto side = static_cast<UINT32>(px);
+        if (FAILED(dc->CreateBitmap({side, side}, bgra.data(), side * 4, props, bmp.put()))) return;
+    }
+    dc->DrawBitmap(bmp.get(), D2D1::RectF(x, y, x + size, y + size), 1.0f,
+                   D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC);
 }
 
 // ---------------------------------------------------------------- Layer

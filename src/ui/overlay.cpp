@@ -437,7 +437,8 @@ void Overlay::draw_empty() {
     if (vm_.has_media) return;
     empty_->draw([&](ID2D1DeviceContext* dc) {
         const float cx = w_ / 2, cy = h_ / 2;
-        draw_icon(g_, dc, Icon::Folder, cx - 16, cy - 64, 32, t::color::text_faint);
+        constexpr float icon = t::size::app_icon_large;
+        if (cy > icon + 72) g_.draw_app_icon(dc, cx - icon / 2, cy - icon - t::space::s6, icon);
         draw_text(g_, dc, vm_.empty_hint_primary, t::type::title, 0, cy - 16, w_, t::color::text,
                   DWRITE_TEXT_ALIGNMENT_CENTER);
         draw_text(g_, dc, vm_.empty_hint_secondary, t::type::body, 0, cy + 12, w_, t::color::text_muted,

@@ -10,6 +10,7 @@
 #include <filesystem>
 #include <functional>
 #include <memory>
+#include <map>
 #include <vector>
 
 #include <wil/com.h>
@@ -97,6 +98,9 @@ public:
                                            float max_h = 1000.0f,
                                            DWRITE_TEXT_ALIGNMENT align = DWRITE_TEXT_ALIGNMENT_LEADING);
 
+    // The app icon (icon resource 1 of the exe), drawn into a square of `size` DIPs.
+    void draw_app_icon(ID2D1DeviceContext* dc, float x, float y, float size);
+
     ID2D1SolidColorBrush* brush(const tokens::Rgba& c);  // shared brush, color set per call
 
     // Called by layers.
@@ -122,6 +126,7 @@ private:
     wil::com_ptr<IDCompositionTarget> target_;
     wil::com_ptr<IDCompositionVisual2> root_;
     wil::com_ptr<ID2D1SolidColorBrush> brush_;
+    std::map<int, wil::com_ptr<ID2D1Bitmap1>> app_icons_;  // by source size in pixels
     std::vector<Layer*> layers_;
 };
 

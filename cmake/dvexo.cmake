@@ -19,6 +19,13 @@ function(dvexo_library name)
 endfunction()
 
 # Release-size linker flags for shipped binaries.
+# Icon and version details (src/app/app.rc). Pass DVEXO_WORKER for worker.exe.
+function(dvexo_app_resources target)
+    target_sources(${target} PRIVATE "${PROJECT_SOURCE_DIR}/src/app/app.rc")
+    target_compile_definitions(${target} PRIVATE ${ARGN} DVEXO_VER_MAJOR=${PROJECT_VERSION_MAJOR}
+        DVEXO_VER_MINOR=${PROJECT_VERSION_MINOR} DVEXO_VER_PATCH=${PROJECT_VERSION_PATCH})
+endfunction()
+
 function(dvexo_ship_binary target)
     target_link_options(${target} PRIVATE $<$<CONFIG:Release,RelWithDebInfo>:/OPT:REF /OPT:ICF>)
 endfunction()

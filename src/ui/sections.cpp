@@ -303,9 +303,12 @@ void SectionsView::draw_nav() {
         if (page) {
             dc->FillRectangle(D2D1::RectF(0, 0, w_, t::size::nav_h), g_.brush(t::color::bg));
             dc->FillRectangle(D2D1::RectF(0, t::size::nav_h - 1, w_, t::size::nav_h), g_.brush(t::color::line));
-            if (pill.x > 120) {
+            constexpr float icon = t::size::app_icon, text_x = t::size::side_pad + icon + t::space::s2;
+            if (pill.x > t::size::side_pad + icon + t::space::s2)
+                g_.draw_app_icon(dc, t::size::side_pad, (t::size::nav_h - icon) / 2, icon);
+            if (pill.x > text_x + 80) {
                 const float y = (t::size::nav_h - t::type::body_strong.size * t::type::line_height) / 2;
-                text(dc, L"DVEXO", {14.0f, 600, 1.6f, false}, t::size::side_pad, y, 100, t::color::text);
+                text(dc, L"DVEXO", {14.0f, 600, 1.6f, false}, text_x, y, 100, t::color::text);
             }
         }
         fill_round(g_, dc, pill, t::radius::md, page ? t::color::surface : t::color::overlay_scrim);

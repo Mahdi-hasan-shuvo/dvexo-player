@@ -82,6 +82,13 @@ The app has four sections in one window: **Player**, **Duplicates**, **Text capt
 
 `radius.sm` 4 (keycaps, badges) · `radius.md` 8 (buttons, inputs, list rows) · `radius.lg` 12 (popovers, panels) · `radius.pill` 999 (seek thumb, toggles)
 
+## App icon
+
+The owner's artwork: a glass tile with a cyan-to-violet play triangle. Source: `src/app/assets/app_icon_source.jpeg`. `python tools/make_icon.py` builds `app.ico` from it. Sizes up to 32 px use a close-up of the triangle.
+
+- Windows: exe files, title bar, taskbar, shortcuts, file types, installer.
+- In the app: beside the wordmark on pages (`size.app_icon` 24) and in the empty player (`size.app_icon_large` 88). Nowhere else. Its blue and violet are not UI colours: controls keep the line icons and the champagne accent.
+
 ## Lines and icons
 
 - Icon stroke **1.5 px**, round caps and joins, 20 px box on a 24 grid. Drawn as Direct2D path geometry from `src/ui/icons.cpp`. The SVG sources live in `src/ui/assets/icons/`.

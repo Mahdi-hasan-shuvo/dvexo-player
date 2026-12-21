@@ -14,6 +14,7 @@ add_executable(worker WIN32
     dupes_json.cpp)
 dvexo_target_defaults(worker)
 dvexo_ship_binary(worker)
+dvexo_app_resources(worker DVEXO_WORKER)
 target_link_libraries(worker PRIVATE dvexo_worker_client dvexo_dupes dvexo_common advapi32 shell32)
 if(TARGET dvexo_framegrab)
     target_sources(worker PRIVATE mpv_frame_source.cpp seh_guard.cpp)
