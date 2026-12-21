@@ -1,6 +1,6 @@
 # Roadmap
 
-## In the spec, not built yet
+## Planned, not built yet
 
 Playback
 - Drag to reorder the playlist.

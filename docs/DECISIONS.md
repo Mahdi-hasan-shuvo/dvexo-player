@@ -16,7 +16,7 @@ The spec allows a native option if it meets the budgets better. It does:
 
 Cost: more hand-written UI code (layout, hit testing, animation). This is contained in `src/ui` behind a small retained-mode widget layer, and every visual value comes from `src/ui/tokens.h` (which mirrors `docs/DESIGN_SYSTEM.md`).
 
-Consequence: the `src/ui/qml/` folder from spec §4 stays (to keep the layout exact), but it holds only a README saying no QML is used. Parked as Q1.
+Consequence: the `src/ui/qml/` folder stays, but it holds only a README saying no QML is used. Parked as Q1.
 
 ## D2. Playback: libmpv (client API 2.7), embedded with `wid`, overlay through DirectComposition
 
@@ -75,6 +75,10 @@ BLAKE3 is not needed. Exact-duplicate grouping is a non-adversarial check, and X
 - The system copy is always tried first. Only if it is missing do we load `vulkan\vulkan-1.dll` from our own folder. It sits in a subfolder so it can never shadow the system copy.
 - `DVEXO_BUNDLED_VULKAN=1` forces our copy. The `test_framegrab_bundled_vulkan` test uses it.
 - Decided as option (b) of `QUESTIONS.md` Q7.
+
+## D14. Our own code: MIT, public
+
+Decided 2026-12-21. Dependencies stay LGPL or more permissive, and libmpv stays a separate DLL that anyone can replace.
 
 ## Dependency license table
 

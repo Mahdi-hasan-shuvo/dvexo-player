@@ -40,8 +40,9 @@ AppId={{0EA3BDA3-65C8-4164-B981-D117A8337C0A}
 AppName={#AppName}
 AppVersion={#AppVersion}
 AppVerName={#AppName} {#AppVersion}
-; TODO(owner): publisher name and URLs (QUESTIONS.md).
 AppPublisher=DVEXO
+AppPublisherURL=https://github.com/Mahdi-hasan-shuvo/dvexo-player
+AppSupportURL=https://github.com/Mahdi-hasan-shuvo/dvexo-player/issues
 VersionInfoVersion={#AppVersion}
 VersionInfoProductName={#AppName}
 DefaultDirName={autopf}\DVEXO Player

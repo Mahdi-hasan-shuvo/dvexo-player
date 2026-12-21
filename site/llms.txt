@@ -1,0 +1,9 @@
+# DVEXO Player
+
+> Free, open-source (MIT) media player for 64-bit Windows 10 and 11. Plays video, audio and pictures, finds duplicate photos and videos, and reads text from video frames. Native C++20, libmpv and Direct2D. Offline, no telemetry. Version 0.1, early.
+
+- [Source and README](https://github.com/Mahdi-hasan-shuvo/dvexo-player)
+- [User guide, shortcuts and FAQ](https://github.com/Mahdi-hasan-shuvo/dvexo-player/blob/main/docs/USER_GUIDE.md)
+- [Architecture](https://github.com/Mahdi-hasan-shuvo/dvexo-player/blob/main/docs/ARCHITECTURE.md)
+- [Performance measurements](https://github.com/Mahdi-hasan-shuvo/dvexo-player/blob/main/docs/PERFORMANCE.md)
+- [Roadmap](https://github.com/Mahdi-hasan-shuvo/dvexo-player/blob/main/docs/ROADMAP.md)

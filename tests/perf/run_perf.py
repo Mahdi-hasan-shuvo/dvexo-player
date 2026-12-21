@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Measure player.exe against the budgets in PROJECT_SPEC.md section 7 (about one minute).
+"""Measure player.exe against the budgets in docs/PERFORMANCE.md (about one minute).
 
     python tests/perf/run_perf.py [--exe build/release/bin/player.exe] [--runs 5] [--json out.json]
 

@@ -1,8 +1,8 @@
 DVEXO Player - Third-party notices
 ===================================
 
-DVEXO Player is proprietary software. It includes or uses the third-party components listed
-below, each under its own license. Components under the GNU Lesser General Public License (LGPL)
+DVEXO Player's own code is released under the MIT license. It includes or uses the third-party
+components listed below, each under its own license. Components under the GNU Lesser General Public License (LGPL)
 are dynamically linked (separate DLL files), and you may replace them with your own modified
 build of the same interface.
 
@@ -20,7 +20,8 @@ Corresponding source, as required by the LGPL:
   - build scripts and the exact versions of every bundled library (including FFmpeg):
     https://github.com/zhongfly/mpv-winbuild (the release page of the build named above lists them)
   On request we also provide the complete corresponding source on a physical medium or by download
-  for at least three years from the date we distributed this version. TODO(owner): contact address.
+  for at least three years from the date we distributed this version. Ask at
+  https://github.com/Mahdi-hasan-shuvo/dvexo-player/issues
 
 Full license text: licenses\LGPL-2.1.txt
 (https://www.gnu.org/licenses/old-licenses/lgpl-2.1.html)
@@ -36,8 +37,7 @@ Full license text: licenses\LGPL-3.0.txt, plus licenses\GPL-3.0.txt which it inc
 
 Other libraries inside libmpv-2.dll (for example libass, HarfBuzz, FreeType, FriBidi,
 libplacebo, dav1d, zlib) are under LGPL, BSD, MIT, ISC, FreeType (FTL) or zlib licenses; the
-mpv-winbuild release lists each one and its version. TODO(owner): attach the generated full list
-before release (Q2 in QUESTIONS.md).
+mpv-winbuild release lists each one and its version.
 
 -------------------------------------------------------------------------------
 Vulkan Loader                                                        Apache-2.0 (parts MIT, HPND)

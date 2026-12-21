@@ -41,6 +41,7 @@ Each entry: question, options, default chosen, files affected. Resolve with the 
 - **Files:** `src/common/vulkan_loader.*`, `cmake/mpv.cmake`, `tools/package.ps1`, `installer/dvexo.iss`.
 
 ## Q8. Publisher name and licence agreement for the installer
+- **Licence resolved 2026-12-21:** the code is public under the MIT license (`LICENSE`). The publisher name and code signing are still open.
 - **Options:** (a) keep the current publisher text and show no agreement page; (b) supply the legal company name and an EULA text.
 - **Default chosen:** (a). Needed before a public release, together with a code signing certificate.
 - **Files:** `installer/dvexo.iss`.

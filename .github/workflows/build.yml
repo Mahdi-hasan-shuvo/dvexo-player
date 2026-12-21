@@ -1,0 +1,29 @@
+name: Build
+on:
+  push:
+    branches: [main]
+    paths-ignore: ['**.md', 'docs/**', 'site/**']
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  windows:
+    runs-on: windows-2022
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.12' }
+      - name: Test media
+        shell: pwsh
+        run: |
+          choco install ffmpeg ninja -y --no-progress
+          $env:DVEXO_FFMPEG = (Get-Command ffmpeg).Source
+          python tools\make_samples.py
+      - name: Build and test
+        shell: powershell
+        run: powershell -ExecutionPolicy Bypass -File tools\build.ps1 -Config release
