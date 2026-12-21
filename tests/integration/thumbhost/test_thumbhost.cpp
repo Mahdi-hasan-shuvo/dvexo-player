@@ -313,6 +313,7 @@ TEST_CASE("hanging stream: GetThumbnail returns at the timeout") {
     CHECK(FAILED(r.hr));
     CHECK(r.ms < 3600); // default budget 3000 ms
     CHECK(r.ms > 2500);
+    CHECK(dll().can_unload() == S_FALSE); // the abandoned job is still running
     // Unblock the abandoned worker so it can tear down (in Explorer the read would
     // eventually fail or the surrogate would be recycled).
     SetEvent(release);

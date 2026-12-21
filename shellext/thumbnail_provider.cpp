@@ -92,6 +92,7 @@ DWORD WINAPI job_thread(void* param) {
         SetEvent((*holder)->done);
         delete holder;
     }
+    module_release();
     FreeLibraryAndExitThread(pin, 0);
 }
 
@@ -179,8 +180,10 @@ IFACEMETHODIMP ThumbnailProvider::GetThumbnail(UINT cx, HBITMAP* bitmap, WTS_ALP
         FreeLibrary(job->pin);
         return E_OUTOFMEMORY;
     }
+    module_add_ref();  // DllCanUnloadNow must say no until the job, including mpv's shutdown, is over
     HANDLE th = CreateThread(nullptr, 0, job_thread, holder, 0, nullptr);
     if (!th) {
+        module_release();
         FreeLibrary(job->pin);
         delete holder;
         return HRESULT_FROM_WIN32(GetLastError());
