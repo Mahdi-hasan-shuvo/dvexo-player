@@ -95,7 +95,7 @@ Native C++20 with a Direct2D interface, no browser engine and no UI framework. R
 
 ## Build from source
 
-You need Visual Studio 2022 Build Tools (C++ workload and a Windows SDK), Python 3, Git, CMake 3.25+ and Ninja.
+You need Visual Studio 2022 Build Tools (C++ workload and a Windows SDK), Python 3, Git, CMake 3.25+ and Ninja. On Windows 10, also install [7-Zip](https://www.7-zip.org).
 
 ```powershell
 git clone https://github.com/Mahdi-hasan-shuvo/dvexo-player.git

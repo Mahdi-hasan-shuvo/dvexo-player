@@ -60,10 +60,16 @@ def extract(archive: Path, kind: str, strip: str, out: Path) -> None:
         with zipfile.ZipFile(archive) as z:
             z.extractall(staging)
     elif kind == "7z":
-        # Windows 10+ ships bsdtar (libarchive), which handles the BCJ2 filter
-        # used by these archives; py7zr does not.
-        tar = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32" / "tar.exe"
-        subprocess.run([str(tar), "-xf", str(archive), "-C", str(staging)], check=True)
+        # 7-Zip when installed. Otherwise the tar.exe in Windows 11 (libarchive), which handles the BCJ2
+        # filter used by these archives; py7zr does not, and older Windows builds of tar lack LZMA.
+        installed = Path(os.environ.get("ProgramFiles", r"C:\Program Files")) / "7-Zip" / "7z.exe"
+        seven = shutil.which("7z") or (str(installed) if installed.exists() else None)
+        if seven:
+            cmd = [seven, "x", "-y", "-bso0", "-bsp0", f"-o{staging}", str(archive)]
+        else:
+            tar = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32" / "tar.exe"
+            cmd = [str(tar), "-xf", str(archive), "-C", str(staging)]
+        subprocess.run(cmd, check=True)
     src = staging / strip if strip else staging
     shutil.rmtree(out, ignore_errors=True)
     shutil.move(str(src), str(out))
