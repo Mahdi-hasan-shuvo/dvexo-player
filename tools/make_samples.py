@@ -4,7 +4,6 @@
 Uses the system ffmpeg.exe ONLY to synthesise test media (it is never shipped or
 linked). Path from the DVEXO_FFMPEG environment variable, else the default below.
 Idempotent: existing outputs are kept unless --force is given.
-
     python tools/make_samples.py [--force]
 """
 from __future__ import annotations
