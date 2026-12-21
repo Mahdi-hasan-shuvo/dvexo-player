@@ -5,10 +5,12 @@ Three binaries, isolated from each other:
 | Binary | Source | Job |
 |---|---|---|
 | `player.exe` | `src/app`, `src/core`, `src/ui`, `src/imageview`, `src/ocr`, `src/clip`, `src/platform` | Window, playback, pictures, text capture, clip export |
-| `worker.exe` | `src/worker`, `src/dupes`, `src/core` (frame grabber) | Duplicate scans and seek-bar previews. Starts on demand, exits after 30 s idle |
+| `worker.exe` | `src/worker`, `src/dupes`, `src/core` (frame grabber) | Duplicate scans and seek-bar previews. Starts on demand, exits after 30 s idle (60 s while a player is connected) |
 | `thumbhost.dll` | `shellext` | Explorer thumbnails, in the COM surrogate, with a hard timeout |
 
 All three load the same `libmpv-2.dll`, and only when it is needed (delay-load). A crash in `worker.exe` ends the request with `worker_disconnected`. The player keeps running, and the page offers "Try again".
+
+The player's UI thread never touches media files, hashes, decodes or deletes. An exception that reaches the window procedure is logged and shown as a short message, and a message that blocks the UI for more than 100 ms is logged as `slow message`.
 
 ## Player
 

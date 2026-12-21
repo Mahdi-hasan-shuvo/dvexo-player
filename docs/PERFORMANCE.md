@@ -22,3 +22,22 @@ Notes
 - The first-frame time has little room. Opening a video creates the D3D11 device and loads the 100 MB libmpv DLL, so slower PCs may miss this budget.
 
 Not measured: HEVC first frame, and the time for a cached seek preview (budget 100 ms).
+
+## Duplicate finder with thousands of files
+
+Measured 2026-12-21, 2560x1009 window, on generated files on an SSD: 5,770 files (1.8 GB, 40 of them 4K HEVC, 30 broken), and a folder of 120 4K files. "UI delay" is how long the window takes to answer a message.
+
+| Metric | Before | After |
+|---|---|---|
+| First scan, 5,770 files | 225 s | 53 s |
+| Same scan again, nothing changed | 0.24 s | 0.23 s |
+| Delete one file right after a 4K scan | over 45 s | 0.4 s |
+| Longest UI delay: hover, scroll, page switch | 12 ms | 15 ms |
+| Longest UI delay while 1,515 files go to the Recycle Bin | not measured | 12 ms |
+| Time per recycled file | not measured | 55 ms |
+| Longest UI delay while a video opens (small / 4K) | 321 / 282 ms | 24 / 9 ms |
+| Player memory on the results page | 51 MB | 45 MB |
+
+- The first scan of 20 different 4K files takes about 43 s. The worker then peaks at about 1.1 GB. Limiting the decoder to 8 threads cut that to 0.7 GB but took 61 s, so it is not limited. The worker exits about a minute after the last job.
+- Paused 4K playback uses 0.03 % CPU.
+- Not measured: a hard disk (every file above was on an SSD) and a mid-range PC.

@@ -9,7 +9,7 @@ Playback
 
 Duplicate finder. The worker already supports the first two, but the page has no controls for them.
 - Scan options: subfolders, minimum size, similarity, file types, excluded folders.
-- Pause and resume, and "Move to folder".
+- A pause button (a scan already pauses while another page is open), and "Move to folder".
 - Modified date on each card, and changing which copy is kept.
 - "Find duplicates here" when right-clicking a folder in Explorer.
 
