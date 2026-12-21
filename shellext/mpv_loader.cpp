@@ -1,5 +1,6 @@
 #include "mpv_loader.h"
 
+#include "common/vulkan_loader.h"
 #include "module.h"
 
 #include <string>
@@ -16,6 +17,7 @@ constexpr char kMpvDll[] = "libmpv-2.dll";
 
 FARPROC WINAPI delay_hook(unsigned notify, PDelayLoadInfo info) {
     if (notify != dliNotePreLoadLibrary || _stricmp(info->szDll, kMpvDll) != 0) return nullptr;
+    ensure_vulkan_loader(); // libmpv imports vulkan-1.dll
     std::wstring path = module_path();
     size_t slash = path.find_last_of(L"\\/");
     if (slash == std::wstring::npos) return nullptr;

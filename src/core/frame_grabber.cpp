@@ -13,6 +13,7 @@
 
 #include "common/paths.h"
 #include "common/strings.h"
+#include "common/vulkan_loader.h"
 
 #include <algorithm>
 #include <atomic>
@@ -225,6 +226,7 @@ struct FrameGrabber::Impl {
     Status ensure_core() {
         if (mpv) return ok_status();
         shutdown = false;
+        ensure_vulkan_loader();
         mpv = mpv_create();
         if (!mpv) return Error{"mpv_create failed"};
         // Required options: failure here is a hard error.

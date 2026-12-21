@@ -1,4 +1,5 @@
 #include "common/strings.h"
+#include "common/vulkan_loader.h"
 #include "core/frame_grabber.h"
 
 #include <algorithm>
@@ -8,6 +9,8 @@
 #include <doctest/doctest.h>
 #include <filesystem>
 #include <fstream>
+
+#include <windows.h>
 
 using namespace dvexo;
 using namespace dvexo::core;
@@ -52,6 +55,17 @@ void check_frame(const Frame& f, int max_edge) {
 }
 
 } // namespace
+
+TEST_CASE("Vulkan loader: system copy first, bundled copy when asked") {
+    REQUIRE(ensure_vulkan_loader());
+    wchar_t p[MAX_PATH]{};
+    REQUIRE(GetModuleFileNameW(GetModuleHandleW(L"vulkan-1.dll"), p, MAX_PATH) > 0);
+    const std::wstring path = p;
+    const bool bundled = path.ends_with(L"\\vulkan\\vulkan-1.dll");
+    wchar_t v[4];
+    if (GetEnvironmentVariableW(L"DVEXO_BUNDLED_VULKAN", v, 4) > 0) CHECK(bundled);
+    MESSAGE("vulkan-1.dll: " << narrow(path));
+}
 
 TEST_CASE("black-frame heuristics") {
     Frame f;

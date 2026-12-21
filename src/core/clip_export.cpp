@@ -2,6 +2,7 @@
 
 #include "common/log.h"
 #include "common/strings.h"
+#include "common/vulkan_loader.h"
 
 #include <mpv/client.h>
 
@@ -18,6 +19,7 @@ Status export_clip_lossless(const ClipExportRequest& req, const std::function<vo
     std::error_code ec;
     if (std::filesystem::exists(req.output, ec)) return Error{"Output file already exists."};
 
+    ensure_vulkan_loader();
     mpv_handle* mpv = mpv_create();
     if (!mpv) return Error{"Could not start the media engine."};
     auto opt = [&](const char* k, const std::string& v) { mpv_set_option_string(mpv, k, v.c_str()); };

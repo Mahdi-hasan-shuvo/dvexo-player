@@ -2,6 +2,7 @@
 
 #include "common/log.h"
 #include "common/strings.h"
+#include "common/vulkan_loader.h"
 
 #include <algorithm>
 #include <cstring>
@@ -73,6 +74,7 @@ MpvPlayer::MpvPlayer() = default;
 MpvPlayer::~MpvPlayer() { destroy(); }
 
 Status MpvPlayer::create(void* wid, const PlayerOptions& o, std::function<void()> wakeup) {
+    ensure_vulkan_loader();
     mpv_ = mpv_create();
     if (!mpv_) return Error{"mpv_create failed"};
 

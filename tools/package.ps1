@@ -89,7 +89,7 @@ if (-not (Test-Path $BuildDir)) { throw "Build output not found: $BuildDir" }
 $dist = Join-Path $root 'dist'
 $stage = Join-Path $dist 'stage'
 if (Test-Path $stage) { Remove-Item -Recurse -Force -LiteralPath $stage }  # dist\ is our own output folder
-New-Item -ItemType Directory -Force $stage, "$stage\fonts", "$stage\licenses" | Out-Null
+New-Item -ItemType Directory -Force $stage, "$stage\fonts", "$stage\licenses", "$stage\vulkan" | Out-Null
 
 $required = @('player.exe', 'libmpv-2.dll')
 $optional = @('worker.exe', 'thumbhost.dll')
@@ -99,6 +99,8 @@ foreach ($f in $required + $optional) {
     elseif ($required -contains $f -or -not $AllowIncomplete) { throw "Missing build output: $src (use -AllowIncomplete for a dev build)" }
     else { Write-Warning "Not staged (missing): $f" }
 }
+Copy-Item (Join-Path $BuildDir 'vulkan\vulkan-1.dll') "$stage\vulkan"
+Copy-Item (Join-Path $root 'build\vcpkg_installed\x64-windows-static\share\vulkan-loader\copyright') "$stage\licenses\Vulkan-Loader.txt"
 Copy-Item (Join-Path $root 'src\ui\assets\fonts\*.ttf') "$stage\fonts"
 Copy-Item (Join-Path $root 'installer\licenses\*') "$stage\licenses"
 Copy-Item (Join-Path $root 'src\ui\assets\fonts\*-OFL.txt') "$stage\licenses"

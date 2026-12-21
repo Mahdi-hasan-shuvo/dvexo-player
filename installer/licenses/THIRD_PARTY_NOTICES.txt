@@ -40,6 +40,13 @@ mpv-winbuild release lists each one and its version. TODO(owner): attach the gen
 before release (Q2 in QUESTIONS.md).
 
 -------------------------------------------------------------------------------
+Vulkan Loader                                                        Apache-2.0 (parts MIT, HPND)
+-------------------------------------------------------------------------------
+File: vulkan\vulkan-1.dll (used only when Windows has no Vulkan loader)
+Project: https://github.com/KhronosGroup/Vulkan-Loader
+Full license text: licenses\Vulkan-Loader.txt
+
+-------------------------------------------------------------------------------
 SQLite                                                               Public domain
 -------------------------------------------------------------------------------
 https://sqlite.org/copyright.html - "Anyone is free to copy, modify, publish, use, compile, sell,

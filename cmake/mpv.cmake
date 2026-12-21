@@ -22,6 +22,11 @@ set_target_properties(mpv::libmpv PROPERTIES
     IMPORTED_LOCATION "${_mpv}/libmpv-2.dll"
     INTERFACE_INCLUDE_DIRECTORIES "${_mpv}/include")
 
+# Fallback Vulkan loader (vcpkg, Apache-2.0) in its own folder: loaded only when Windows has none
+# (src/common/vulkan_loader.h). Never next to the exe, where it would shadow the driver's copy.
+file(MAKE_DIRECTORY "${DVEXO_OUT_DIR}/vulkan")
+file(COPY "${VCPKG_INSTALLED_DIR}/${VCPKG_TARGET_TRIPLET}/bin/vulkan-1.dll" DESTINATION "${DVEXO_OUT_DIR}/vulkan")
+
 # Copy runtime into bin/ once.
 file(MAKE_DIRECTORY "${DVEXO_OUT_DIR}")
 if(NOT EXISTS "${DVEXO_OUT_DIR}/libmpv-2.dll")
