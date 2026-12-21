@@ -128,11 +128,24 @@ std::optional<std::filesystem::path> write_minidump(EXCEPTION_POINTERS* ep, DWOR
     mei.ClientPointers = FALSE;
     const auto type =
         static_cast<MINIDUMP_TYPE>(MiniDumpNormal | MiniDumpWithThreadInfo | MiniDumpWithUnloadedModules);
-    const BOOL ok =
-        write(GetCurrentProcess(), GetCurrentProcessId(), file, type, ep ? &mei : nullptr, nullptr, nullptr);
+    // Dumping our own process can fail now and then, because other threads may change memory while it is
+    // read. Try again, and settle for the simplest dump on the last attempt.
+    BOOL ok = FALSE;
+    DWORD error = 0;
+    for (int attempt = 0; attempt < 4 && !ok; ++attempt) {
+        if (attempt > 0) {
+            Sleep(20);
+            SetFilePointer(file, 0, nullptr, FILE_BEGIN);
+            SetEndOfFile(file);
+        }
+        ok = write(GetCurrentProcess(), GetCurrentProcessId(), file, attempt < 3 ? type : MiniDumpNormal,
+                   ep ? &mei : nullptr, nullptr, nullptr);
+        if (!ok) error = GetLastError();
+    }
     CloseHandle(file);
     if (!ok) {
         std::filesystem::remove(path, ec);
+        SetLastError(error);
         return std::nullopt;
     }
 

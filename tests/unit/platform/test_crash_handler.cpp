@@ -27,9 +27,11 @@ int count_dumps(const std::filesystem::path& dir) {
 // The filter receives real EXCEPTION_POINTERS, like the unhandled-exception path does.
 std::optional<std::filesystem::path> g_dump;
 const std::filesystem::path* g_dir = nullptr;
+DWORD g_error = 0;
 
 int dump_filter(EXCEPTION_POINTERS* ep) {
     g_dump = write_minidump(ep, GetCurrentThreadId(), *g_dir, L"seh");
+    g_error = GetLastError();
     return EXCEPTION_EXECUTE_HANDLER;
 }
 
@@ -68,7 +70,7 @@ TEST_CASE("write_minidump records an exception context") {
     g_dir = &tmp.path;
     g_dump.reset();
     raise_and_dump();
-    REQUIRE(g_dump.has_value());
+    REQUIRE_MESSAGE(g_dump.has_value(), "last error ", g_error);
     CHECK(std::filesystem::file_size(*g_dump) > 1024);
 }
 

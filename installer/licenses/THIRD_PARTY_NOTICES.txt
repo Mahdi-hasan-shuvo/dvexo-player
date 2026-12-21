@@ -16,12 +16,10 @@ Binary build: zhongfly/mpv-winbuild, package "mpv-dev-lgpl-x86_64" (release of 2
 https://github.com/zhongfly/mpv-winbuild/releases
 
 Corresponding source, as required by the LGPL:
-  - mpv: https://github.com/mpv-player/mpv/tree/af46702b05
-  - build scripts and the exact versions of every bundled library (including FFmpeg):
-    https://github.com/zhongfly/mpv-winbuild (the release page of the build named above lists them)
-  On request we also provide the complete corresponding source on a physical medium or by download
-  for at least three years from the date we distributed this version. Ask at
-  https://github.com/Mahdi-hasan-shuvo/dvexo-player/issues
+  DvexoPlayer-<version>-lgpl-sources.zip, next to the installer on
+  https://github.com/Mahdi-hasan-shuvo/dvexo-player/releases
+  It holds mpv, FFmpeg and the other LGPL libraries in this DLL, with the build scripts.
+  Questions: https://github.com/Mahdi-hasan-shuvo/dvexo-player/issues
 
 Full license text: licenses\LGPL-2.1.txt
 (https://www.gnu.org/licenses/old-licenses/lgpl-2.1.html)
@@ -31,13 +29,12 @@ FFmpeg                                                               LGPL-3.0-or
 -------------------------------------------------------------------------------
 Included inside libmpv-2.dll (statically linked into that DLL, which is itself dynamically
 linked by DVEXO Player). Configured without --enable-gpl and without --enable-nonfree.
-Project: https://ffmpeg.org  -  source: see the mpv-winbuild release above for the exact commit.
+Project: https://ffmpeg.org  -  source: https://github.com/FFmpeg/FFmpeg/tree/0fdbea2f6
 Full license text: licenses\LGPL-3.0.txt, plus licenses\GPL-3.0.txt which it incorporates
 (https://www.gnu.org/licenses/lgpl-3.0.html).
 
-Other libraries inside libmpv-2.dll (for example libass, HarfBuzz, FreeType, FriBidi,
-libplacebo, dav1d, zlib) are under LGPL, BSD, MIT, ISC, FreeType (FTL) or zlib licenses; the
-mpv-winbuild release lists each one and its version.
+Other libraries inside libmpv-2.dll (for example libass, HarfBuzz, FreeType, FriBidi, libplacebo,
+dav1d, OpenSSL and zlib) are listed with their license texts in licenses\libmpv-components.txt.
 
 -------------------------------------------------------------------------------
 Vulkan Loader                                                        Apache-2.0 (parts MIT, HPND)

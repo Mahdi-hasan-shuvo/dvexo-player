@@ -47,12 +47,17 @@
 
 ## Install
 
-Download the installer or the portable zip from [Releases](https://github.com/Mahdi-hasan-shuvo/dvexo-player/releases). If no release is listed yet, [build it from source](#build-from-source).
+**[Download the latest version](https://github.com/Mahdi-hasan-shuvo/dvexo-player/releases/latest)**, then choose one file:
+
+| File | For |
+|---|---|
+| `DvexoPlayer-…-setup-x64.exe` | Most people. Installs with a Start menu entry and *Open with* support. |
+| `DvexoPlayer-…-portable-x64.zip` | No installation. Unpack and run `player.exe`. |
 
 - **Needs:** 64-bit Windows 10 version 2004 or later, or Windows 11.
 - **Installer:** installs for your user without administrator rights, or for all users if you choose that.
 - **Portable zip:** unpack it anywhere. Settings and cache stay in its own folder.
-- Windows may show a SmartScreen warning, because the files are not signed yet.
+- Windows may show a SmartScreen warning, because the files are not signed yet. Choose *More info > Run anyway* only if the file came from this page.
 
 ## Shortcuts
 

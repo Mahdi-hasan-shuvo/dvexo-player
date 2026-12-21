@@ -103,6 +103,7 @@ Copy-Item (Join-Path $BuildDir 'vulkan\vulkan-1.dll') "$stage\vulkan"
 Copy-Item (Join-Path $root 'build\vcpkg_installed\x64-windows-static\share\vulkan-loader\copyright') "$stage\licenses\Vulkan-Loader.txt"
 Copy-Item (Join-Path $root 'src\ui\assets\fonts\*.ttf') "$stage\fonts"
 Copy-Item (Join-Path $root 'installer\licenses\*') "$stage\licenses"
+Copy-Item (Join-Path $root 'LICENSE') "$stage\licenses\LICENSE.txt"
 Copy-Item (Join-Path $root 'src\ui\assets\fonts\*-OFL.txt') "$stage\licenses"
 
 # --- 5. Optional code signing of our own binaries ------------------------------------------------

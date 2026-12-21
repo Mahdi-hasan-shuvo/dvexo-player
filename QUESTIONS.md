@@ -9,7 +9,7 @@ Each entry: question, options, default chosen, files affected. Resolve with the 
 
 ## Q2. Use a third-party prebuilt LGPL libmpv, or build our own?
 - **Options:** (a) zhongfly/mpv-winbuild `mpv-dev-lgpl` (pinned, sha256-verified; the maintainer does not guarantee every GPL part is excluded); (b) build libmpv and FFmpeg ourselves with `-Dgpl=false` in CI, so we hold the exact configure flags for LGPL compliance.
-- **Default chosen:** (a) for development. Recommend (b) before the first public release.
+- **Default chosen:** (a), also for 0.1.0. Checked 2026-12-21: the DLL reports `-Dgpl=false`, FFmpeg rejects the GPL-only filters, and x264, x265, rubberband and the DVD libraries are absent. The LGPL sources are attached to the release. (b) remains the better long-term choice.
 - **Files:** `tools/fetch_deps.py`, `cmake/mpv.cmake`, `docs/DECISIONS.md`.
 
 ## Q3. Drop the separate FFmpeg shared libraries and use libmpv for thumbnails and frame grabs?

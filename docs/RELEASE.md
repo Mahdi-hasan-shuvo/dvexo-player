@@ -27,6 +27,13 @@ tools\package.ps1 -SignCommand 'signtool.exe sign /fd sha256 /td sha256 /tr http
 
 `$f` is replaced with each file. The script signs `player.exe`, `worker.exe` and `thumbhost.dll` before staging, then passes `/DSign /Sdvexosign=<command>` to ISCC. That turns on `SignTool=dvexosign` and `SignedUninstaller=yes`, so the setup exe and the uninstaller are signed too. Without `-SignCommand` everything is built unsigned. SmartScreen warns until the binaries are signed and have built up reputation.
 
+## Publish a release
+
+1. Update the version in `CMakeLists.txt` and the notes in `CHANGELOG.md`.
+2. Wait for the **Build** workflow on that commit. It also installs, starts and uninstalls the packaged app on a clean Windows machine (`tools/test_installer.ps1`).
+3. Run `tools\package.ps1 -Portable`.
+4. Attach four files to the GitHub release: the installer, the portable zip, `SHA256SUMS.txt`, and `DvexoPlayer-<version>-lgpl-sources.zip`. The last one is an LGPL duty. When the pinned libmpv changes, rebuild it and `installer/licenses/libmpv-components.txt` from the new build's recipe.
+
 ## Versioning
 
 - Semantic versioning: `MAJOR.MINOR.PATCH`. The source is `CMakeLists.txt`. The installer reads it, and so must the app's version resource.
