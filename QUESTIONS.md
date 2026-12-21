@@ -35,7 +35,17 @@ Each entry: question, options, default chosen, files affected. Resolve with the 
 - **Files:** `src/ui/sections.cpp` (`draw_nav`), `src/app/main_window.cpp`.
 
 ## Q7. libmpv-2.dll hard-imports vulkan-1.dll
-- **Context:** found by the thumbnail-provider work. On a PC without the Vulkan loader, thumbnails and playback fail to load libmpv ("module not found"). They do not crash.
-- **Options:** (a) the installer checks for `vulkan-1.dll` and warns; (b) ship the Khronos Vulkan loader (Apache-2.0) next to libmpv; (c) switch to a libmpv build without Vulkan.
-- **Default chosen:** none yet. Behaviour today is (a)-style failure messages only.
-- **Files:** `installer/dvexo.iss`, `tools/fetch_deps.py`.
+- **Context:** on a PC without the Vulkan loader, libmpv could not load, so there was no playback and no thumbnails.
+- **Options:** (a) the installer warns; (b) ship the Khronos Vulkan loader (Apache-2.0) as a fallback; (c) use a libmpv build without Vulkan.
+- **Default chosen:** (b), built and tested. It adds one small DLL. See D13.
+- **Files:** `src/common/vulkan_loader.*`, `cmake/mpv.cmake`, `tools/package.ps1`, `installer/dvexo.iss`.
+
+## Q8. Publisher name and licence agreement for the installer
+- **Options:** (a) keep the current publisher text and show no agreement page; (b) supply the legal company name and an EULA text.
+- **Default chosen:** (a). Needed before a public release, together with a code signing certificate.
+- **Files:** `installer/dvexo.iss`.
+
+## Q9. Should pictures be offered to Windows Default apps from the start?
+- **Options:** (a) offer video, audio and pictures, each with its own checkbox in the installer; (b) leave the picture checkbox off by default.
+- **Default chosen:** (a). Windows still asks the user before anything changes.
+- **Files:** `installer/dvexo.iss`, `installer/file_types.txt`.

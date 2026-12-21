@@ -12,7 +12,7 @@ The script:
 1. Regenerates `installer\generated_types.iss` from `installer\file_types.txt`. This is the single source for the extension lists. `src/platform/file_types.h` mirrors it, and the `test_platform` unit test fails if the two differ or if the thumbnail list no longer matches `shellext/thumbhost_ids.h`.
 2. Reads the version from `project(DvexoPlayer VERSION x.y.z)` in `CMakeLists.txt`.
 3. Builds the release with `tools\build.ps1 -Config release`. `-SkipBuild` reuses `build\release\bin`.
-4. Stages the exact payload in `dist\stage\`: `player.exe`, `worker.exe`, `thumbhost.dll`, `libmpv-2.dll`, `fonts\` and `licenses\`. A missing `worker.exe` or `thumbhost.dll` is an error unless `-AllowIncomplete` is passed (development builds only). The installer then leaves those parts out: no thumbnails option without `thumbhost.dll`.
+4. Stages the exact payload in `dist\stage\`: `player.exe`, `worker.exe`, `thumbhost.dll`, `libmpv-2.dll`, `vulkan\vulkan-1.dll` (used only on PCs without their own copy), `fonts\` and `licenses\`. A missing `worker.exe` or `thumbhost.dll` is an error unless `-AllowIncomplete` is passed (development builds only). The installer then leaves those parts out: no thumbnails option without `thumbhost.dll`.
 5. Signs the binaries when you pass `-SignCommand` (see below).
 6. Finds `ISCC.exe` in this order: `.deps\innosetup\`, `Program Files (x86)\Inno Setup 6`, `Program Files\Inno Setup 6`, `%LOCALAPPDATA%\Programs\Inno Setup 6`, then the Inno Setup uninstall registry key. It refuses to run an `ISCC.exe` whose Authenticode signature is not valid. If Inno Setup 6 is missing, install it from <https://jrsoftware.org/isdl.php> (or with `winget install JRSoftware.InnoSetup`).
 7. Writes `dist\DvexoPlayer-<ver>-setup-x64.exe`.
@@ -54,7 +54,7 @@ The installer cannot make DVEXO the default app, and nothing in DVEXO tries to. 
 
 Uninstall removes the files, every key and value listed above, and the thumbnail handlers it registered (restoring the previous ones), then notifies the shell. It asks whether to delete the cache (`%LOCALAPPDATA%\DvexoPlayer`: thumbnails, database, logs). The default answer is **No**, and a silent uninstall keeps the cache. Settings in `%APPDATA%\DvexoPlayer` are always kept.
 
-Portable mode: the zip from `-Portable` contains `portable.flag`, so all data stays in `<folder>\data`. A portable copy registers nothing.
+Portable mode: the zip from `-Portable` contains `portable.flag`, so all data stays in `<folder>\data`. A portable copy registers nothing by itself. The "Default player" button in Settings adds it to the current user's Default apps list. `player.exe --unregister` removes that again. The uninstaller runs the same command, which only touches entries that open that copy.
 
 ## Manual test checklist (fresh Windows 10 22H2 and Windows 11 24H2 VMs, snapshot first)
 

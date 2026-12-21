@@ -66,12 +66,15 @@ Rules: the accent appears at most twice per view (progress plus one active state
 
 ## Sections and navigation
 
-The app has four sections in one window: **Player**, **Duplicates**, **Text capture**, **Audio & Mini**.
+The app has four sections in one window: **Player**, **Duplicates**, **Text capture**, **Audio & Mini**. **Settings** is a fifth page. It is not in the pill: it opens from the sliders icon at the right of the page strip, the More menu, or Ctrl+,.
 
 - Navigation is a segmented pill (`size.nav_pill_h` 32, `radius.md`, 4 px inset; selected item on `surface_raised` with an accent icon). In the Player section it sits centred in the top bar and auto-hides with the player chrome; on the other pages it lives in a 56 px strip (`size.nav_h`) on `bg` with a hairline below and the DVEXO wordmark on the left. Below about 460 px it shows icons only. It is hidden in fullscreen and in the mini player.
 - Pages: content column capped at `size.page_max_w` 1120, 24 px padding, `type.headline` title, a `type.caption` summary line, then a hairline.
 - Buttons (`size.button_h` 32, `radius.sm`): primary = accent fill with `accent_on` text (one per view); secondary = `surface` + `line` border; destructive = `danger_soft` fill + `danger` text; confirm-destructive (dialog only) = solid `danger`; ghost = text only.
 - Duplicate cards: `surface`, 1 px `line` border; the recommended copy gets a 1.5 px `accent` border and a "Keep best" badge (accent fill). Columns = content width / `size.card_min_w` (300), at most 3. Thumbnails are cropped 16:9, at most 200 px tall. Removed cards dim to 40 % and say "In Recycle Bin".
+- Settings: one centred column (`size.settings_max_w` 720), a search field at the right of the title (typing anywhere searches), `type.overline` group labels, then rows with a label, a one-line hint and one control at the right: toggle, stepper, choice or button. Changes apply at once. Clearing history needs a second click on the same button.
+- Picture viewer: same top and control bar as video. The seek bar is replaced by previous, next, zoom, fit, rotate, then position in the folder, size and zoom level.
+- Seek preview: 16:9 frame above a time chip, centred on the pointer and kept inside the window. The time chip shows at once and the frame follows.
 - Confirmation dialog: `size.dialog_w` 440, `surface_raised`, `radius.lg`, the popover shadow, over `dialog_scrim`. Esc cancels; Enter never confirms a deletion.
 - Pages switch instantly (no slide); only the player-chrome fade animates. Playback continues underneath every page.
 

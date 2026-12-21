@@ -46,11 +46,11 @@ The spec puts FFmpeg libs in helpers and the shell extension. The LGPL shared FF
 
 BLAKE3 is not needed. Exact-duplicate grouping is a non-adversarial check, and XXH3-128 has negligible collision risk at this scale.
 
-## D7. Perceptual hashing: dHash 64-bit per frame, 5 frames per video, BK-tree search
+## D7. Perceptual hashing: dHash 64-bit per frame, 5 frames per video, multi-index search
 
 - dHash (9x8 grayscale, horizontal gradient) is the cheapest robust hash for re-encodes and rescales. pHash (DCT) is more robust to gamma shifts but costs more. dHash ships first, with the hash type stored in the DB so pHash can be added later.
-- Videos: frames at 10/30/50/70/90% of the duration. The video distance is the mean Hamming distance over frames, and candidates must match within a duration tolerance (default ±2% or ±2 s). Duration buckets (sorted, sliding window) prune comparisons before the BK-tree query.
-- Images: one dHash, with the same BK-tree.
+- Videos: frames at 10/30/50/70/90% of the duration. The video distance is the mean Hamming distance over frames, and candidates must match within a duration tolerance (default ±2% or ±2 s). Videos are sorted by duration and compared only inside that window.
+- Images: one dHash, searched with multi-index hashing. The first plan was a BK-tree, but `bench_dupes` measured it about 35 times slower at a radius of 10. The BK-tree stays in the code as a tested alternative.
 
 ## D8. OCR: Windows.Media.Ocr via C++/WinRT, loaded on demand
 
@@ -68,6 +68,14 @@ BLAKE3 is not needed. Exact-duplicate grouping is a non-adversarial check, and X
 
 ## D12. Fonts: Inter 4.1 (variable, OFL-1.1) for the UI. Noto Sans Bengali 3.011 (OFL-1.1) as the Bengali fallback. Both bundled in `src/ui/assets/fonts`. Inter provides `tnum` for time readouts.
 
+## D13. Vulkan loader: shipped as a fallback in `vulkan\` (vcpkg `vulkan-loader`)
+
+`libmpv-2.dll` imports `vulkan-1.dll`, although we render with D3D11. PCs without a graphics driver that installs the loader (some virtual machines, basic display adapters) could not load libmpv at all.
+
+- The system copy is always tried first. Only if it is missing do we load `vulkan\vulkan-1.dll` from our own folder. It sits in a subfolder so it can never shadow the system copy.
+- `DVEXO_BUNDLED_VULKAN=1` forces our copy. The `test_framegrab_bundled_vulkan` test uses it.
+- Decided as option (b) of `QUESTIONS.md` Q7.
+
 ## Dependency license table
 
 | Dependency | Version | License | Linking |
@@ -76,6 +84,7 @@ BLAKE3 is not needed. Exact-duplicate grouping is a non-adversarial check, and X
 | FFmpeg (inside libmpv) | git | LGPL-3.0 | inside libmpv DLL |
 | SQLite | vcpkg baseline | Public domain | static |
 | xxHash | vcpkg baseline | BSD-2-Clause | static |
+| Vulkan loader | 1.4.363 (vcpkg) | Apache-2.0, with MIT parts | dynamic (DLL, fallback only) |
 | doctest | vcpkg baseline | MIT | tests only |
 | Inter | 4.1 | OFL-1.1 | font file |
 | Noto Sans Bengali | 3.011 | OFL-1.1 | font file |
