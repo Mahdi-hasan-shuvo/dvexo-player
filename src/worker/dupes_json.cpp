@@ -104,6 +104,7 @@ json to_json(const std::vector<dupes::ActionResult>& r) {
         out.push_back({{"path", u8(a.path)},
                        {"ok", a.ok},
                        {"error", a.error},
+                       {"gone", !a.ok && a.error == "file not found"},
                        {"destination", a.destination.empty() ? std::string{} : u8(a.destination)}});
     return out;
 }

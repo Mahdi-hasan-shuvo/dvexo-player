@@ -25,6 +25,7 @@ public:
 private:
     Result<core::MediaProbe> ensure_open(const std::filesystem::path& file);
     void abandon();
+    Result<dupes::MediaInfo> open_still(const std::filesystem::path& file);
 
     core::GrabOptions options_;
     bool exact_seek_;
@@ -33,6 +34,8 @@ private:
     bool open_ok_ = false;
     std::string open_error_;
     core::MediaProbe probe_;
+    std::filesystem::path still_path_;  // last picture decoded by Windows
+    dupes::BgraImage still_;
 };
 
 // Runs fn(ctx) and returns 0, or the SEH exception code if one was raised on this thread.

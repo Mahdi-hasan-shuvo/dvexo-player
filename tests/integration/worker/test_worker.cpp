@@ -290,3 +290,76 @@ TEST_CASE("worker: exits by itself when idle") {
     CHECK(WaitForSingleObject(p, 5000) == WAIT_OBJECT_0);
     CloseHandle(p);
 }
+
+TEST_CASE("worker: an idle worker exits while a client is connected, and the next request restarts it") {
+    TempDir tmp;
+    Collector events;
+    auto opts = client_options(events, tmp.path());
+    opts.pipe_name += L"-idle2";
+    opts.extra_args[1] = L"300";
+    WorkerClient client(opts);
+    auto ping = client.send(req::kPing);
+    REQUIRE(ping.ok());
+    REQUIRE(events.wait_final(ping.value(), 10000).has_value());
+    for (int i = 0; i < 250 && client.connected(); ++i)
+        Sleep(20);
+    CHECK_FALSE(client.connected());
+    auto again = client.send(req::kPing);
+    REQUIRE(again.ok());
+    auto pong = events.wait_final(again.value(), 10000);
+    REQUIRE(pong.has_value());
+    CHECK(pong->event == "result");
+}
+
+TEST_CASE("worker: file actions do not wait for scans, and never remove the last copy") {
+    TempDir tmp;
+    const auto media = tmp.path() / L"media";
+    std::filesystem::create_directories(media);
+    for (int i = 0; i < 40; ++i)
+        std::ofstream(media / (L"f" + std::to_wstring(i) + L".mp4"), std::ios::binary) << std::string(300'000, 'x');
+    Collector events;
+    auto opts = client_options(events, tmp.path() / L"data");
+    opts.pipe_name += L"-lanes";
+    WorkerClient client(opts);
+    // More paused scans than any thread pool would have threads for.
+    std::vector<int64_t> scans;
+    for (int i = 0; i < 6; ++i) {
+        auto s = client.send(req::kDupesScan, {{"roots", {u8(media)}}, {"use_cache", false}});
+        REQUIRE(s.ok());
+        scans.push_back(s.value());
+        client.send(req::kDupesPause, {{"job", s.value()}});
+    }
+    const auto recycle = [&](const std::filesystem::path& file, const std::filesystem::path& keep) {
+        auto a = client.send(req::kDupesAction,
+                             {{"action", "recycle"}, {"paths", {u8(file)}}, {"keep", {u8(keep)}}});
+        REQUIRE(a.ok());
+        auto r = events.wait_final(a.value(), 5000);
+        REQUIRE(r.has_value());
+        REQUIRE(r->event == "result");
+        return r->data["results"][0];
+    };
+    // The other copy is gone from disk: refused, the file stays.
+    auto r = recycle(media / L"f0.mp4", media / L"missing.mp4");
+    CHECK(r["ok"] == false);
+    CHECK(r["gone"] == false);
+    CHECK(std::filesystem::exists(media / L"f0.mp4"));
+    // The file itself is gone: reported as such.
+    r = recycle(media / L"missing.mp4", media / L"f0.mp4");
+    CHECK(r["ok"] == false);
+    CHECK(r["gone"] == true);
+    // Locked by another program: reported, not removed.
+    HANDLE lock = CreateFileW((media / L"f1.mp4").c_str(), GENERIC_READ, 0, nullptr, OPEN_EXISTING, 0, nullptr);
+    REQUIRE(lock != INVALID_HANDLE_VALUE);
+    r = recycle(media / L"f1.mp4", media / L"f0.mp4");
+    CHECK(r["ok"] == false);
+    CHECK(r["error"].get<std::string>().find("in use") != std::string::npos);
+    CloseHandle(lock);
+    CHECK(std::filesystem::exists(media / L"f1.mp4"));
+    for (auto id : scans) client.send(req::kDupesCancel, {{"job", id}});
+    for (auto id : scans) CHECK(events.wait_final(id, 10000).has_value());
+    auto bye = client.send(req::kShutdown);
+    events.wait_final(bye.value(), 5000);
+    for (int i = 0; i < 100 && client.connected(); ++i)
+        Sleep(20);
+    Sleep(200);
+}

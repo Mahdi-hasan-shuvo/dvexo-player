@@ -20,7 +20,6 @@ class PipeConnection;
 struct ServerOptions {
     std::wstring pipe_name;
     int idle_ms = 30000;
-    int job_threads = 0; // 0: min(4, hardware threads)
 };
 
 class WorkerServer {
@@ -38,9 +37,9 @@ private:
     void serve(std::shared_ptr<Session> s);
     void handle(const std::shared_ptr<Session>& s, const std::string& raw);
     void reap_sessions();
+    [[nodiscard]] bool idle() const;
 
     ServerOptions opts_;
-    JobSystem jobs_;
     HANDLE stop_event_;
     std::atomic<int64_t> last_activity_ms_;
     std::atomic<int> live_sessions_{0};
@@ -48,6 +47,9 @@ private:
     std::mutex sessions_mu_;
     std::vector<std::shared_ptr<Session>> sessions_;
     void* security_descriptor_ = nullptr;
+    // One lane per kind of work: a file action never waits behind a scan or a queue of thumbnails.
+    // Last members: destroyed (joined) first, while everything their jobs use still exists.
+    JobSystem scans_{1}, previews_{1}, actions_{1};
 };
 
 } // namespace dvexo::worker

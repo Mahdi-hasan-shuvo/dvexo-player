@@ -131,21 +131,23 @@ Status WorkerClient::ensure_connected() {
 }
 
 Result<int64_t> WorkerClient::send(std::string_view type, const nlohmann::json& params) {
-    if (auto s = ensure_connected(); !s) return Error{s.error()};
     const int64_t id = next_id_.fetch_add(1);
     nlohmann::json msg = {{"v", kProtocolVersion}, {"id", id}, {"type", type}, {"params", params}};
-    std::shared_ptr<PipeConnection> conn;
-    {
+    const std::string text = msg.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace);
+    for (int attempt = 0; attempt < 2; ++attempt) {  // an idle worker may exit just as we write
+        if (auto s = ensure_connected(); !s) return Error{s.error()};
+        std::shared_ptr<PipeConnection> conn;
+        {
+            std::lock_guard lock(mu_);
+            conn = conn_;
+            pending_.insert(id);
+        }
+        if (conn && conn->write(text)) return id;
+        if (conn) conn->close();
         std::lock_guard lock(mu_);
-        conn = conn_;
-        pending_.insert(id);
+        if (pending_.erase(id) == 0) return id;  // already reported as failed: sending it again could run it twice
     }
-    if (!conn || !conn->write(msg.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace))) {
-        std::lock_guard lock(mu_);
-        pending_.erase(id);
-        return Error{"worker connection lost"};
-    }
-    return id;
+    return Error{"worker connection lost"};
 }
 
 void WorkerClient::reader_loop(std::shared_ptr<PipeConnection> conn) {

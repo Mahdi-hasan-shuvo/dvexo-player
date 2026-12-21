@@ -49,7 +49,6 @@ Status migrate_cache_schema(sqlite3* db) {
     bool ok = true;
     if (v < 1) {
         ok = exec(db, "CREATE TABLE IF NOT EXISTS schema_version(version INTEGER NOT NULL);"
-                      "DELETE FROM schema_version;"
                       "CREATE TABLE IF NOT EXISTS media("
                       " path_key TEXT PRIMARY KEY NOT NULL,"
                       " size INTEGER NOT NULL,"
@@ -66,7 +65,9 @@ Status migrate_cache_schema(sqlite3* db) {
                       " updated INTEGER NOT NULL DEFAULT (strftime('%s','now'))"
                       ") WITHOUT ROWID;");
     }
-    // Future: if (v < 2) { ALTER TABLE ... }
+    // v2: pictures are hashed from Windows' decoder instead of mpv's; the two must not be compared.
+    if (ok && v < 2) ok = exec(db, "UPDATE media SET p_state = 0 WHERE duration = 0");
+    if (ok) ok = exec(db, "DELETE FROM schema_version");
     if (ok) {
         Stmt s(db, "INSERT INTO schema_version(version) VALUES(?)");
         ok = s && sqlite3_bind_int(s.s, 1, kCacheSchemaVersion) == SQLITE_OK &&

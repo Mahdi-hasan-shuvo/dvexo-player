@@ -81,6 +81,18 @@ TEST_CASE("cache persists across reopen and migration is idempotent") {
     sqlite3* raw = nullptr;
     REQUIRE(sqlite3_open(dvexo::narrow(db.wstring()).c_str(), &raw) == SQLITE_OK);
     CHECK(migrate_cache_schema(raw).ok());
+    // v1 -> v2: hashes stay, picture signatures (duration 0) are computed again.
+    sqlite3_exec(raw, "UPDATE schema_version SET version = 1; UPDATE media SET p_state = 1", nullptr, nullptr, nullptr);
+    CHECK(migrate_cache_schema(raw).ok());
+    const auto one = [&](const char* sql) {
+        int v = -1;
+        sqlite3_exec(raw, sql, [](void* p, int, char** c, char**) { *static_cast<int*>(p) = std::atoi(c[0]); return 0; }, &v, nullptr);
+        return v;
+    };
+    CHECK(one("SELECT count(*) FROM schema_version") == 1);
+    CHECK(one("SELECT version FROM schema_version") == kCacheSchemaVersion);
+    CHECK(one("SELECT p_state FROM media") == 0);
+    CHECK(one("SELECT quick_hash FROM media") == 99);
     sqlite3_exec(raw, "UPDATE schema_version SET version = 999", nullptr, nullptr, nullptr);
     CHECK_FALSE(migrate_cache_schema(raw).ok()); // newer DB is refused, not clobbered
     sqlite3_close(raw);

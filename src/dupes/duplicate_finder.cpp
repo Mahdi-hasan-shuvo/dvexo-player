@@ -270,6 +270,7 @@ FinderResult find_duplicates(const FinderOptions& options, MediaCache* cache,
                 auto& src = sources[worker];
                 if (!src) src = frames();
                 std::string err;
+                bool stopped = false;
                 if (!src) {
                     err = "no frame source";
                 } else {
@@ -284,6 +285,11 @@ FinderResult find_duplicates(const FinderOptions& options, MediaCache* cache,
                                 err = "unknown duration";
                             }
                             for (size_t fi = 0; fi < want_frames && err.empty(); ++fi) {
+                                // A 4K file takes seconds: pause and cancel must not wait for all of it.
+                                if (control && !control->checkpoint()) {
+                                    stopped = true;
+                                    break;
+                                }
                                 const double frac =
                                     f.kind == MediaKind::Video ? kSignatureFractions[fi] : 0.0;
                                 auto img = src->frame_at_fraction(f.path, frac);
@@ -296,6 +302,10 @@ FinderResult find_duplicates(const FinderOptions& options, MediaCache* cache,
                             }
                         }
                     }
+                }
+                if (stopped) {  // cancelled, not broken: the next scan tries this file again
+                    if (cache) cache->set_perceptual_state(f, PerceptualState::None);
+                    return;
                 }
                 std::lock_guard lock(mu);
                 if (err.empty()) {

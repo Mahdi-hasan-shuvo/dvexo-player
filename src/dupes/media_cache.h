@@ -15,7 +15,7 @@ struct sqlite3;
 
 namespace dvexo::dupes {
 
-inline constexpr int kCacheSchemaVersion = 1;
+inline constexpr int kCacheSchemaVersion = 2;
 
 enum class PerceptualState : uint8_t {
     None = 0,       // not computed yet

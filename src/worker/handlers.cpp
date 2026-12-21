@@ -79,7 +79,17 @@ void run_action(PipeConnection& conn, int64_t id, const json& params) {
     const auto log_file = dupes::default_action_log();
     std::vector<dupes::ActionResult> res;
     if (action == "recycle") {
-        res = dupes::recycle_files(files, log_file);
+        // "keep": the other copies of this file. At least one must still be on disk, or nothing is moved.
+        if (const auto keep = params.find("keep"); keep != params.end()) {
+            const bool found = std::ranges::any_of(*keep, [](const json& p) {
+                return GetFileAttributesW(paths::long_path(from_u8(p.get<std::string>())).c_str()) != INVALID_FILE_ATTRIBUTES;
+            });
+            if (!found) {
+                for (const auto& f : files) res.push_back({f, false, "kept, because no other copy was found on disk", {}});
+                files.clear();
+            }
+        }
+        if (!files.empty()) res = dupes::recycle_files(files, log_file);
     } else if (action == "move") {
         const std::string dest = params.value("dest", std::string{});
         if (dest.empty()) {
@@ -255,6 +265,8 @@ void run_job(PipeConnection& conn, int64_t id, const std::string& type, const js
         }
     } catch (const std::exception& e) {
         send_event(conn, id, evt::kError, error_data(err::kBadRequest, e.what()));
+    } catch (...) {  // the player waits for a final event: always send one
+        send_event(conn, id, evt::kError, error_data(err::kFailed, "unexpected error"));
     }
 }
 

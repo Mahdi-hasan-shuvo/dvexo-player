@@ -147,3 +147,34 @@ TEST_CASE("finder: cancel before start") {
     o.scan.roots = {tmp.path()};
     CHECK(find_duplicates(o, nullptr, {}, &c).cancelled);
 }
+
+TEST_CASE("finder: cancel in the middle of a file does not mark it as broken") {
+    test::TempDir tmp;
+    test::write_file(tmp.path() / L"long.mp4", "abc");
+    const std::map<std::wstring, FakeMedia> media = {{L"long.mp4", {5, 100.0, 3840, 2160, 50'000'000}}};
+    auto cache = MediaCache::open(tmp.path() / L"cache.db");
+    REQUIRE(cache.ok());
+    ScanControl c;
+    int frames = 0;
+    struct Stopping : FakeSource {
+        Stopping(const std::map<std::wstring, FakeMedia>& m, std::atomic<int>& calls, ScanControl& ctl, int& n)
+            : FakeSource(m, calls), ctl_(ctl), n_(n) {}
+        Result<BgraImage> frame_at_fraction(const std::filesystem::path& f, double at) override {
+            ++n_;
+            ctl_.cancel();
+            return FakeSource::frame_at_fraction(f, at);
+        }
+        ScanControl& ctl_;
+        int& n_;
+    };
+    std::atomic<int> calls{0};
+    FinderOptions o;
+    o.scan.roots = {tmp.path()};
+    auto res = find_duplicates(o, cache.value().get(),
+                               [&] { return std::make_unique<Stopping>(media, calls, c, frames); }, &c);
+    CHECK(res.cancelled);
+    CHECK(frames == 1); // stopped between frames, not at the end of the file
+    auto again = find_duplicates(o, cache.value().get(), [&] { return std::make_unique<FakeSource>(media, calls); });
+    CHECK(again.skipped.empty());
+    CHECK(again.stats.decoded == 1);
+}

@@ -19,7 +19,7 @@ target_link_libraries(worker PRIVATE dvexo_worker_client dvexo_dupes dvexo_commo
 if(TARGET dvexo_framegrab)
     target_sources(worker PRIVATE mpv_frame_source.cpp seh_guard.cpp)
     target_compile_definitions(worker PRIVATE DVEXO_HAVE_FRAMEGRAB=1)
-    target_link_libraries(worker PRIVATE dvexo_framegrab delayimp)
+    target_link_libraries(worker PRIVATE dvexo_framegrab dvexo_imageview ole32 delayimp)
     # libmpv (~100 MB mapped) loads only when a job first decodes a frame; ping/exact scans stay small.
     target_link_options(worker PRIVATE /DELAYLOAD:libmpv-2.dll)
 else()

@@ -1,6 +1,6 @@
 # worker: worker.exe + dvexo_worker_client
 
-`worker.exe` (WIN32 subsystem, no window) runs background jobs: duplicate scans and seek-bar previews. The player starts it on demand. It exits after 30 s with no clients and no jobs, or on `shutdown`. A crash in it can never take down the player.
+`worker.exe` (WIN32 subsystem, no window) runs background jobs: duplicate scans and seek-bar previews. The player starts it on demand. It exits after 30 s with no clients and no jobs, after 60 s idle with a client connected (the client starts it again when needed), or on `shutdown`. Scans, previews and file actions each have their own thread, so an action never waits behind the other two. A crash in it can never take down the player.
 
 - `ipc_protocol.h`: pipe name, framing and message types (the source of truth).
 - `pipe_io.h`: framed overlapped pipe I/O (one reader, serialised writers).
@@ -27,7 +27,7 @@ Every request ends with exactly one `result` or `error`. `worker_disconnected` i
 | `shutdown` | `{}` | `{}` |
 | `dupes.scan` | see below | see below; `progress` events before it |
 | `dupes.cancel` / `dupes.pause` / `dupes.resume` | `{"job": <scan request id>}` | `{"found": bool}` |
-| `dupes.action` | `{"action":"recycle"\|"move", "paths":[...], "dest":"<move only>"}` | `{"results":[{"path","ok","error","destination"}], "log":"<action log path>"}` |
+| `dupes.action` | `{"action":"recycle"\|"move", "paths":[...], "dest":"<move only>", "keep":[other copies, recycle only: at least one must exist]}` | `{"results":[{"path","ok","error","gone","destination"}], "log":"<action log path>"}` |
 | `thumbs.seek_preview` | `{"path", "time": s, "max_edge": 160}` | `{"file":"<cache>/previews/<hash>.bmp", "width", "height"}` (32-bit top-down BMP, readable by QImage; cached by file+time) |
 
 `dupes.scan` params. All are optional except `roots`:

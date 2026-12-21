@@ -22,17 +22,8 @@ struct WorkerServer::Session {
     std::atomic<bool> done{false};
 };
 
-namespace {
-
-int default_threads() {
-    const unsigned hw = std::thread::hardware_concurrency();
-    return static_cast<int>(std::clamp(hw, 1u, 4u));
-}
-
-} // namespace
-
 WorkerServer::WorkerServer(ServerOptions options)
-    : opts_(std::move(options)), jobs_(opts_.job_threads > 0 ? opts_.job_threads : default_threads()),
+    : opts_(std::move(options)),
       stop_event_(CreateEventW(nullptr, TRUE, FALSE, nullptr)), last_activity_ms_(now_ms()) {
     // Only the current user (and SYSTEM) may open the pipe. Protected DACL: no inheritance.
     const std::wstring sddl = L"D:P(A;;GA;;;" + current_user_sid() + L")(A;;GA;;;SY)";
@@ -50,11 +41,18 @@ WorkerServer::~WorkerServer() {
         for (auto& s : sessions_)
             s->conn->close();
     }
-    jobs_.cancel_all();
+    scans_.cancel_all();
     for (auto& s : sessions_)
         if (s->thread.joinable()) s->thread.join();
     CloseHandle(stop_event_);
     if (security_descriptor_) LocalFree(security_descriptor_);
+}
+
+// Also with a client connected: it reconnects (and restarts the worker) when it needs one again,
+// so an open player does not keep a decoder process in memory.
+bool WorkerServer::idle() const {
+    if (scans_.active() + previews_.active() + actions_.active() > 0) return false;
+    return now_ms() - last_activity_ms_.load() > (live_sessions_.load() > 0 ? 2 : 1) * int64_t{opts_.idle_ms};
 }
 
 void WorkerServer::request_stop() {
@@ -119,8 +117,7 @@ int WorkerServer::run() {
                 stop = true;
             } else {
                 reap_sessions();
-                if (live_sessions_.load() == 0 && jobs_.active() == 0 &&
-                    now_ms() - last_activity_ms_.load() > opts_.idle_ms) {
+                if (idle()) {
                     log::info("worker: idle, exiting");
                     stop = true;
                 }
@@ -153,7 +150,7 @@ void WorkerServer::serve(std::shared_ptr<Session> s) {
         handle(s, *msg);
     }
     // Nobody is left to receive results for this client's jobs.
-    jobs_.cancel_prefix(std::to_string(s->serial) + ":");
+    for (auto* lane : {&scans_, &previews_}) lane->cancel_prefix(std::to_string(s->serial) + ":");
     live_sessions_.fetch_sub(1);
     last_activity_ms_ = now_ms();
     s->done = true;
@@ -181,20 +178,22 @@ void WorkerServer::handle(const std::shared_ptr<Session>& s, const std::string& 
 
     if (type == req::kPing) {
         send_event(*conn, id, evt::kResult,
-                   {{"pid", GetCurrentProcessId()}, {"version", kProtocolVersion}, {"jobs", jobs_.active()}});
+                   {{"pid", GetCurrentProcessId()}, {"version", kProtocolVersion}, {"jobs", scans_.active() + previews_.active() + actions_.active()}});
     } else if (type == req::kShutdown) {
         send_event(*conn, id, evt::kResult, json::object());
-        jobs_.cancel_all();
+        scans_.cancel_all();
         request_stop();
     } else if (type == req::kDupesCancel || type == req::kDupesPause || type == req::kDupesResume) {
         const std::string key = key_prefix + std::to_string(params.value("job", int64_t{0}));
-        bool found = type == req::kDupesCancel  ? jobs_.cancel(key)
-                     : type == req::kDupesPause ? jobs_.pause(key)
-                                                : jobs_.resume(key);
+        bool found = type == req::kDupesCancel  ? scans_.cancel(key)
+                     : type == req::kDupesPause ? scans_.pause(key)
+                                                : scans_.resume(key);
         send_event(*conn, id, evt::kResult, {{"found", found}});
     } else if (type == req::kDupesScan || type == req::kDupesAction || type == req::kSeekPreview) {
-        jobs_.submit(key_prefix + std::to_string(id), [conn, id, type, params](dupes::ScanControl& control) {
+        auto& lane = type == req::kDupesScan ? scans_ : type == req::kDupesAction ? actions_ : previews_;
+        lane.submit(key_prefix + std::to_string(id), [this, conn, id, type, params](dupes::ScanControl& control) {
             run_job(*conn, id, type, params, control);
+            last_activity_ms_ = now_ms();
         });
     } else {
         send_event(*conn, id, evt::kError, error_data(err::kUnknownType, "unknown request type: " + type));
