@@ -194,7 +194,35 @@ TEST_CASE("worker: ping, scan, errors, crash recovery, shutdown") {
         if (pr->event == "result") {
             CHECK(pr->data["width"].get<int>() == 160);
             CHECK(std::filesystem::exists(widen(pr->data["file"].get<std::string>())));
-            CHECK(widen(pr->data["file"].get<std::string>()).starts_with(data.wstring()));
+            const std::filesystem::path file = widen(pr->data["file"].get<std::string>());
+            CHECK(file.wstring().starts_with(data.wstring()));
+
+            // Same position again: answered from the disk cache, the file is not rewritten.
+            // (A marker in the last pixel byte survives only if nothing decodes over it.)
+            {
+                std::fstream f(file, std::ios::in | std::ios::out | std::ios::binary);
+                f.seekp(-1, std::ios::end);
+                f.put('\x5A');
+            }
+            auto again = client.send(req::kSeekPreview,
+                                     {{"path", u8(media / L"a.mp4")}, {"time", 1.0}, {"max_edge", 160}});
+            auto ar = events.wait_final(again.value(), 20000);
+            REQUIRE(ar.has_value());
+            CHECK(ar->data["file"] == pr->data["file"]);
+            CHECK(ar->data["width"].get<int>() == 160);
+            {
+                std::ifstream f(file, std::ios::binary);
+                f.seekg(-1, std::ios::end);
+                CHECK(f.get() == 0x5A);
+            }
+            // A damaged cache file is replaced, not returned.
+            std::filesystem::resize_file(file, 40);
+            auto fixed = client.send(req::kSeekPreview,
+                                     {{"path", u8(media / L"a.mp4")}, {"time", 1.0}, {"max_edge", 160}});
+            auto fr = events.wait_final(fixed.value(), 20000);
+            REQUIRE(fr.has_value());
+            CHECK(fr->event == "result");
+            CHECK(std::filesystem::file_size(file) > 1000);
         }
     }
 

@@ -3,6 +3,8 @@
 #include "image_writer.h"
 #include "imageview/image_metadata.h"
 #include "imageview/orientation.h"
+
+#include <chrono>
 #include "imageview/wic_decoder.h"
 
 #include <algorithm>
@@ -104,6 +106,24 @@ TEST_CASE("EXIF orientation is applied (all 8 values, JPEG)") {
         REQUIRE(r.ok());
         CHECK(r->width == w);
     }
+}
+
+TEST_CASE("rotated photos decode about as fast as upright ones") {
+    test::ComInit com;
+    auto dir = test::fresh_dir(L"wic_orient_speed");
+    const int w = 1600, h = 1000;
+    double ms[2]{};
+    for (int i = 0; i < 2; ++i) {
+        auto p = dir / (i ? L"rotated.jpg" : L"upright.jpg");
+        test::WriteOptions wo;
+        wo.orientation = i ? 6 : 1;
+        test::write_image(p, Format::Jpeg, w, h, {quads(w, h)}, wo);
+        const auto t0 = std::chrono::steady_clock::now();
+        REQUIRE(decode(p).ok());
+        ms[i] = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+    }
+    MESSAGE("upright " << ms[0] << " ms, rotated " << ms[1] << " ms");
+    CHECK(ms[1] < 500 + ms[0] * 5);  // was 3000 ms when the rotator read from the decoder
 }
 
 TEST_CASE("metadata: camera, exposure, no GPS") {

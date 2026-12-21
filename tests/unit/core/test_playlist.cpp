@@ -83,6 +83,10 @@ TEST_CASE("folder playlist: natural order, filter, Bangla names") {
         std::ofstream(dir / n) << "x";
     auto accept = [](const fs::path& f) { return f.extension() != L".txt"; };
     auto p = Playlist::from_folder(dir / L"ep2.mp4", accept);
+    // URLs stay exactly as typed.
+    CHECK(Playlist::from_folder(L"https://example.com/a.mp4", accept).current()->wstring() == L"https://example.com/a.mp4");
+    // Forward slashes name the same file: no duplicate entry.
+    CHECK(Playlist::from_folder((dir / L"ep2.mp4").generic_wstring(), accept).size() == p.size());
     REQUIRE(p.size() == 4);
     CHECK(p.items()[0].filename() == L"ep1.mp4");
     CHECK(p.items()[1].filename() == L"ep2.mp4");

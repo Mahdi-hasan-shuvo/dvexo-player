@@ -163,6 +163,13 @@ void MediaStore::clear_recents() {
     if (ensure_open()) exec("DELETE FROM recent");
 }
 
+bool MediaStore::clear_history() {
+    if (!ensure_open()) return false;
+    if (exec("BEGIN IMMEDIATE; DELETE FROM recent; DELETE FROM resume; COMMIT;")) return true;
+    if (!sqlite3_get_autocommit(db_)) exec("ROLLBACK");
+    return false;
+}
+
 int64_t MediaStore::add_bookmark(const std::filesystem::path& file, double time, const std::string& note) {
     if (!ensure_open()) return 0;
     Stmt s(db_, "INSERT INTO bookmark(key,time,note) VALUES(?,?,?)");

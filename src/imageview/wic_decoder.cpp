@@ -52,9 +52,13 @@ Result<ImageInfo> make_info(IWICBitmapDecoder* dec, IWICBitmapFrameDecode* frame
 
 Result<wil::com_ptr<IWICBitmapSource>> flip_rotate(IWICImagingFactory* f, IWICBitmapSource* src,
                                                    WICBitmapTransformOptions opt) {
+    // The rotator asks its source for one column at a time. A decoder would restart from the top for
+    // each request (3 s for a 1.6 MP phone photo), so give it decoded pixels.
+    wil::com_ptr<IWICBitmap> cached;
     wil::com_ptr<IWICBitmapFlipRotator> fr;
-    HRESULT hr = f->CreateBitmapFlipRotator(&fr);
-    if (SUCCEEDED(hr)) hr = fr->Initialize(src, opt);
+    HRESULT hr = f->CreateBitmapFromSource(src, WICBitmapCacheOnLoad, &cached);
+    if (SUCCEEDED(hr)) hr = f->CreateBitmapFlipRotator(&fr);
+    if (SUCCEEDED(hr)) hr = fr->Initialize(cached.get(), opt);
     if (FAILED(hr)) return hr_error("orient image", hr);
     return fr.query<IWICBitmapSource>();
 }

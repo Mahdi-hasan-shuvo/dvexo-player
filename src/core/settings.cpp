@@ -60,6 +60,7 @@ Settings SettingsStore::from_json(const std::string& text) {
     get(j, "sub_size", s.sub_size);
     get(j, "always_on_top", s.always_on_top);
     get(j, "preview_cache_mb", s.preview_cache_mb);
+    get(j, "seek_previews", s.seek_previews);
     get(j, "language", s.language);
     get(j, "show_remaining_time", s.show_remaining_time);
     if (auto w = j.find("window"); w != j.end() && w->is_object()) {
@@ -75,6 +76,7 @@ Settings SettingsStore::from_json(const std::string& text) {
     if (s.seek_small_s <= 0 || s.seek_small_s > 600) s.seek_small_s = 5;
     if (s.seek_large_s <= 0 || s.seek_large_s > 3600) s.seek_large_s = 10;
     if (s.preview_cache_mb < 16 || s.preview_cache_mb > 16384) s.preview_cache_mb = 200;
+    if (s.sub_size < 10 || s.sub_size > 200) s.sub_size = 46;
     return s;
 }
 
@@ -98,6 +100,7 @@ std::string SettingsStore::to_json(const Settings& s, const std::string& previou
     j["sub_size"] = s.sub_size;
     j["always_on_top"] = s.always_on_top;
     j["preview_cache_mb"] = s.preview_cache_mb;
+    j["seek_previews"] = s.seek_previews;
     j["language"] = s.language;
     j["show_remaining_time"] = s.show_remaining_time;
     j["window"] = {{"x", s.window.x}, {"y", s.window.y}, {"w", s.window.w}, {"h", s.window.h},

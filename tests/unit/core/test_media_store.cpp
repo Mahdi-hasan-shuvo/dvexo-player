@@ -58,4 +58,11 @@ TEST_CASE("recents and bookmarks") {
     CHECK(bm[0].time == doctest::Approx(10.0));
     s.remove_bookmark(id);
     CHECK(s.bookmarks(L"C:\\a.mp4").size() == 1);
+    // Settings > History > Clear: recents and positions go, bookmarks stay.
+    s.save_position(L"C:\\a.mp4", 100, 1000);
+    CHECK(s.load_position(L"C:\\a.mp4").has_value());
+    CHECK(s.clear_history());
+    CHECK(s.recents().empty());
+    CHECK(!s.load_position(L"C:\\a.mp4").has_value());
+    CHECK(s.bookmarks(L"C:\\a.mp4").size() == 1);
 }

@@ -43,6 +43,7 @@ public:
     void add_recent(const std::filesystem::path& file);
     std::vector<RecentItem> recents(size_t limit = 20);
     void clear_recents();
+    bool clear_history();  // recents and resume positions; bookmarks stay. All or nothing.
 
     int64_t add_bookmark(const std::filesystem::path& file, double time, const std::string& note);
     std::vector<Bookmark> bookmarks(const std::filesystem::path& file);

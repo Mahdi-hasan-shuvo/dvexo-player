@@ -7,8 +7,11 @@
 
 namespace dvexo::core {
 
-Playlist Playlist::from_folder(const Path& file, const Filter& accept) {
+Playlist Playlist::from_folder(const Path& given, const Filter& accept) {
     Playlist pl;
+    Path file = given;
+    const bool url = given.native().find(L"://") != Path::string_type::npos;
+    if (!url) file.make_preferred();  // "C:/a/b.mp4" must match the listed "C:\\a\\b.mp4"
     std::vector<Path> items;
     std::error_code ec;
     for (std::filesystem::directory_iterator it(file.parent_path(), ec), end; !ec && it != end;

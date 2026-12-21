@@ -40,6 +40,7 @@ struct Settings {
 
     // Cache
     int preview_cache_mb = 200;
+    bool seek_previews = true;  // frame preview while hovering the seek bar
 
     // UI
     std::string language = "en";
