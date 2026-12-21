@@ -29,7 +29,10 @@ constexpr UINT WM_APP_IMAGE_READY = WM_APP + 7;
 constexpr UINT WM_APP_WORKER_SENT = WM_APP + 8;
 constexpr UINT WM_APP_OCR_LANGS = WM_APP + 9;
 constexpr int64_t kOcrImageKey = 1, kArtKey = 2;
-constexpr size_t kMaxThumbsPerTab = 240;
+constexpr int64_t kFirstThumbKey = 1ll << 32;
+constexpr int kThumbEdge = 480;
+constexpr size_t kMaxThumbs = 96;     // in memory: about 50 MB
+constexpr size_t kThumbsAtOnce = 4;  // being decoded
 
 enum class ReqKind { Scan, Action, Preview, Other, SeekPreview };
 
@@ -77,6 +80,23 @@ std::wstring phase_label(const std::string& p) {
     if (p == "grouping") return L"Grouping results";
     if (p == "done") return L"Finishing";
     return widen(p);
+}
+
+// Decodes a small version on the thumbnail queue; always answers (w == 0: it could not be decoded).
+void decode_thumb(TaskQueue& queue, HWND hwnd, const std::filesystem::path& file, int64_t key) {
+    queue.post([file, key, hwnd] {
+        auto r = std::make_unique<ImageReady>(ImageReady{ImageReady::Purpose::Thumb, key});
+        try {
+            if (auto img = imageview::decode(file, kThumbEdge)) {
+                r->w = img->width;
+                r->h = img->height;
+                r->bgra = std::move(img->bgra);
+            }
+        } catch (const std::exception& e) {  // e.g. out of memory on a gigantic picture
+            log::warn("thumbnail failed: {}", e.what());
+        }
+        if (PostMessageW(hwnd, WM_APP_IMAGE_READY, 0, reinterpret_cast<LPARAM>(r.get()))) r.release();
+    });
 }
 
 std::vector<std::filesystem::path> pick_folders(HWND owner) {
@@ -166,15 +186,11 @@ void TaskQueue::run() {
             fn();
         } catch (const std::exception& e) {
             log::error("background task failed: {}", e.what());
+        } catch (...) {
+            log::error("background task failed");
         }
     }
     CoUninitialize();
-}
-
-bool MainWindow::DupGroup::is_video() const {
-    if (match == "similar_video") return true;
-    if (match == "similar_image") return false;
-    return !items.empty() && items.front().kind == "video";
 }
 
 // ----- navigation --------------------------------------------------------------------------------
@@ -186,7 +202,7 @@ void MainWindow::sync_nav_chrome(bool shown) {
 void MainWindow::switch_section(ui::Section s) {
     if (!sections_ || s == sections_->section()) return;
     if (s != ui::Section::Player) {
-        if (fullscreen_) set_fullscreen(false);
+        if (fullscreen_ && !on_page()) set_fullscreen(false);
         if (mini_) set_mini_player(false);
         if (overlay_) {
             overlay_->close_menu();
@@ -197,10 +213,18 @@ void MainWindow::switch_section(ui::Section s) {
             ShowCursor(TRUE);
         }
     }
+    if (sections_->section() == ui::Section::Duplicates) {
+        dupes_pause_scan(true);
+        sections_->trim_images(kFirstThumbKey, 0);  // keeps only the cards that were on screen
+    }
     sections_->set_section(s);
+    sections_->set_nav_enabled(on_page() || (!fullscreen_ && !mini_));
     switch (s) {
     case ui::Section::Player: poke_chrome(); break;
-    case ui::Section::Duplicates: push_dupes(); break;
+    case ui::Section::Duplicates:
+        dupes_pause_scan(false);
+        push_dupes();
+        break;
     case ui::Section::Ocr:
         if (!ocr_langs_requested_) {
             ocr_langs_requested_ = true;
@@ -244,16 +268,23 @@ bool MainWindow::on_page_key(WPARAM vk, bool ctrl) {
             (vk >= VK_NUMPAD0 && vk <= VK_DIVIDE))
             return true;
     }
+    float dy = 0;
     switch (vk) {
-    case VK_ESCAPE: switch_section(ui::Section::Player); return true;
-    case VK_UP: return !ctrl && sections_->scroll_by(-48);
-    case VK_DOWN: return !ctrl && sections_->scroll_by(48);
-    case VK_PRIOR: return sections_->scroll_by(-400);
-    case VK_NEXT: return sections_->scroll_by(400);
-    case VK_HOME: return sections_->scroll_by(-1e6f);
-    case VK_END: return sections_->scroll_by(1e6f);
-    default: return false;
+    case VK_ESCAPE:
+        if (fullscreen_) set_fullscreen(false);
+        else switch_section(ui::Section::Player);
+        return true;
+    case VK_UP: dy = ctrl ? 0.0f : -48.0f; break;
+    case VK_DOWN: dy = ctrl ? 0.0f : 48.0f; break;
+    case VK_PRIOR: dy = -400; break;
+    case VK_NEXT: dy = 400; break;
+    case VK_HOME: dy = -1e6f; break;
+    case VK_END: dy = 1e6f; break;
+    default: break;
     }
+    if (dy == 0 || !sections_->scroll_by(dy)) return false;
+    dupes_request_thumbs();
+    return true;
 }
 
 void MainWindow::on_section_event(const ui::SectionEvent& ev) {
@@ -295,7 +326,6 @@ void MainWindow::on_section_event(const ui::SectionEvent& ev) {
         dupes_vm_.tab = ev.id == sid::DupTabVideos ? 0 : 1;
         sections_->scroll_by(-1e6f);
         push_dupes();
-        dupes_request_thumbs();
         break;
     case sid::DupScan: dupes_choose_and_scan(); break;
     case sid::DupCancelScan:
@@ -305,6 +335,7 @@ void MainWindow::on_section_event(const ui::SectionEvent& ev) {
         push_dupes();
         break;
     case sid::DupOpenFolder:
+    case sid::DupSelect:
     case sid::DupRecycle:
     case sid::DupPlay: {
         const int vg = ui::group_of(ev.tag), vi = ui::item_of(ev.tag);
@@ -315,12 +346,11 @@ void MainWindow::on_section_event(const ui::SectionEvent& ev) {
         auto& f = grp.items[static_cast<size_t>(vi)];
         if (ev.id == sid::DupOpenFolder) {
             if (!platform::show_in_folder(f.path)) osd(L"Couldn't open the folder", f.path.parent_path().wstring());
+        } else if (ev.id == sid::DupSelect) {
+            if (dupes_vm_.busy) break;
+            if (!toggle_selected(grp, vi)) osd(L"One copy must stay", L"Every group keeps at least one file");
+            push_dupes();
         } else if (ev.id == sid::DupPlay) {
-            std::error_code ec;
-            if (!std::filesystem::exists(f.path, ec)) {
-                osd(L"File not found", f.path.filename().wstring());
-                break;
-            }
             switch_section(ui::Section::Player);
             open_files({f.path});
         } else {
@@ -344,17 +374,47 @@ void MainWindow::on_section_event(const ui::SectionEvent& ev) {
         pending_recycle_.clear();
         push_dupes();
         break;
-    case sid::DupConfirm: {
+    case sid::DupConfirm:
         dupes_vm_.confirm.reset();
-        nlohmann::json paths = nlohmann::json::array();
+        if (pending_recycle_.empty()) break;
         for (auto [g, i] : pending_recycle_)
-            paths.push_back(narrow(dup_groups_[static_cast<size_t>(g)].items[static_cast<size_t>(i)].path.wstring()));
-        if (paths.empty()) break;
+            dup_groups_[static_cast<size_t>(g)].items[static_cast<size_t>(i)].queued = true;
+        recycle_next_ = 0;
+        recycle_ok_ = recycle_worker_errors_ = 0;
+        recycle_failures_.clear();
         dupes_vm_.busy = true;
+        dupes_recycle_next();
+        break;
+    case sid::DupStop:
+        // The file being moved right now finishes; the rest stay where they are.
+        if (!dupes_vm_.busy) break;
+        for (size_t k = recycle_next_; k < pending_recycle_.size(); ++k) {
+            const auto [g, i] = pending_recycle_[k];
+            dup_groups_[static_cast<size_t>(g)].items[static_cast<size_t>(i)].queued = false;
+        }
+        pending_recycle_.resize(std::min(recycle_next_, pending_recycle_.size()));
         push_dupes();
-        worker_send_kind("dupes.action", {{"action", "recycle"}, {"paths", paths}}, 1 /*Action*/);
+        break;
+    case sid::DupSelectAll: {
+        if (dupes_vm_.busy) break;
+        const bool video = dupes_vm_.tab == 0;
+        set_all_selected(dup_groups_, video, !all_selected(dup_groups_, video));
+        push_dupes();
         break;
     }
+    case sid::DupDeleteSelected: {
+        std::vector<std::pair<int, int>> items;
+        for (size_t g = 0; g < dup_groups_.size(); ++g)
+            for (size_t i = 0; i < dup_groups_[g].items.size(); ++i)
+                if (dup_groups_[g].is_video() == (dupes_vm_.tab == 0) && dup_groups_[g].items[i].selected)
+                    items.emplace_back(static_cast<int>(g), static_cast<int>(i));
+        dupes_confirm_recycle(std::move(items));
+        break;
+    }
+    case sid::DupDismissFailures:
+        recycle_failures_.clear();
+        push_dupes();
+        break;
     // Text capture
     case sid::OcrCapture: ocr_page_capture(); break;
     case sid::OcrOpenImage: ocr_page_open_image(); break;
@@ -408,6 +468,10 @@ void MainWindow::worker_send_kind(std::string type, nlohmann::json params, int k
             auto* copy = new worker::WorkerEvent(ev);
             if (!PostMessageW(hwnd, WM_APP_WORKER_EVENT, 0, reinterpret_cast<LPARAM>(copy))) delete copy;
         };
+        if (!launch_.data_root.empty()) {
+            o.pipe_name = std::format(L"\\\\.\\pipe\\dvexo-worker-test-{}", GetCurrentProcessId());
+            o.extra_args = {L"--data-root", L"\"" + launch_.data_root.wstring() + L"\""};
+        }
         worker_ = std::make_shared<worker::WorkerClient>(std::move(o));
     }
     tasks_->post([w = worker_, type = std::move(type), params = std::move(params), kind, key, hwnd = hwnd_] {
@@ -430,10 +494,10 @@ void MainWindow::on_worker_sent(LPARAM lp) {
             dupes_vm_.error = L"The background worker could not start: " + widen(info->error);
             push_dupes();
         } else if (info->kind == ReqKind::Action) {
-            dupes_vm_.busy = false;
-            pending_recycle_.clear();
-            push_dupes();
-            osd(L"Nothing was moved", L"The background worker is not available");
+            ++recycle_worker_errors_;
+            dupes_recycle_done(false, L"The background worker is not available");
+        } else if (info->kind == ReqKind::Preview) {
+            dupes_thumb_done(info->key, false);
         } else if (info->kind == ReqKind::SeekPreview) {
             on_preview_file({});
         }
@@ -443,6 +507,7 @@ void MainWindow::on_worker_sent(LPARAM lp) {
     g_req_key[info->id] = info->key;
     if (info->kind == ReqKind::Scan) {
         scan_req_ = info->id;
+        if (sections_ && sections_->section() != ui::Section::Duplicates) dupes_pause_scan(true);  // left meanwhile
         if (cancel_pending_) {
             cancel_pending_ = false;
             worker_send("dupes.cancel", {{"job", scan_req_}});
@@ -489,22 +554,13 @@ void MainWindow::on_worker_event(worker::WorkerEvent* raw) {
         action_req_ = -1;
         if (ev->event == "result") dupes_on_action_result(ev->data);
         else {
-            dupes_vm_.busy = false;
-            pending_recycle_.clear();
-            push_dupes();
-            osd(L"Nothing was moved", widen(ev->data.value("message", "The worker reported an error")));
+            ++recycle_worker_errors_;
+            dupes_recycle_done(false, widen(ev->data.value("message", "The worker reported an error")));
         }
         break;
     case ReqKind::Preview:
-        if (ev->event == "result") {
-            const std::filesystem::path file = widen(ev->data.value("file", ""));
-            thumbs_->post([file, key, hwnd = hwnd_] {
-                auto img = imageview::decode(file, 480);
-                if (!img) return;
-                auto* r = new ImageReady{ImageReady::Purpose::Thumb, key, img->width, img->height, std::move(img->bgra)};
-                if (!PostMessageW(hwnd, WM_APP_IMAGE_READY, 0, reinterpret_cast<LPARAM>(r))) delete r;
-            });
-        }
+        if (ev->event == "result") decode_thumb(*thumbs_, hwnd_, widen(ev->data.value("file", "")), key);
+        else if (final) dupes_thumb_done(key, false);
         break;
     case ReqKind::SeekPreview:
         if (ev->event == "result") on_preview_file(widen(ev->data.value("file", "")));
@@ -518,7 +574,8 @@ void MainWindow::on_image_ready(LPARAM lp) {
     std::unique_ptr<ImageReady> r(reinterpret_cast<ImageReady*>(lp));
     if (!sections_) return;
     if (r->purpose == ImageReady::Purpose::Thumb) {
-        sections_->set_image(r->key, r->bgra.data(), r->w, r->h, r->w * 4);
+        if (r->w > 0 && thumbs_loading_.contains(r->key)) sections_->set_image(r->key, r->bgra.data(), r->w, r->h, r->w * 4);
+        dupes_thumb_done(r->key, r->w > 0);
         return;
     }
     // OCR page image.
@@ -556,10 +613,12 @@ void MainWindow::dupes_start_scan(std::vector<std::filesystem::path> roots) {
     for (const auto& r : scan_roots_) jr.push_back(narrow(r.wstring()));
     dup_groups_.clear();
     dup_view_map_.clear();
-    sections_->clear_images(1ll << 32, std::numeric_limits<int64_t>::max());
+    recycle_failures_.clear();
+    sections_->clear_images(kFirstThumbKey, std::numeric_limits<int64_t>::max());
+    thumbs_loading_.clear();
+    thumbs_failed_.clear();
     dupes_vm_ = {};
     cancel_pending_ = false;
-    thumbs_ = std::make_unique<TaskQueue>();  // drops thumbnail work still queued for the old results
     dupes_vm_.state = ui::DupesVm::State::Scanning;
     dupes_vm_.phase = L"Starting the background worker\u2026";
     std::wstring where;
@@ -604,12 +663,17 @@ void MainWindow::dupes_on_progress(const nlohmann::json& d) {
 void MainWindow::dupes_on_result(const nlohmann::json& d) {
     scan_req_ = -1;
     dup_groups_.clear();
-    for (const auto& jg : d.value("groups", nlohmann::json::array())) {
+    const auto none = nlohmann::json::array();
+    const auto list = [&none](const nlohmann::json& j, const char* key) -> const nlohmann::json& {
+        const auto it = j.find(key);
+        return it != j.end() && it->is_array() ? *it : none;  // by reference: a big scan is megabytes of JSON
+    };
+    for (const auto& jg : list(d, "groups")) {
         DupGroup g;
         g.match = jg.value("match", "");
         g.distance = jg.value("distance", 0.0);
         g.best = jg.value("best_index", 0);
-        for (const auto& ji : jg.value("items", nlohmann::json::array())) {
+        for (const auto& ji : list(jg, "items")) {
             DupFile f;
             f.path = widen(ji.value("path", ""));
             f.kind = ji.value("kind", "");
@@ -618,13 +682,13 @@ void MainWindow::dupes_on_result(const nlohmann::json& d) {
             f.width = ji.value("width", 0);
             f.height = ji.value("height", 0);
             f.bitrate = ji.value("bitrate", int64_t{0});
-            f.thumb_key = next_thumb_key_++;
+            f.thumb_key = g.match == "exact" && !g.items.empty() ? g.items.front().thumb_key : next_thumb_key_++;
             g.items.push_back(std::move(f));
         }
         if (g.items.size() >= 2) dup_groups_.push_back(std::move(g));
     }
     const auto& st = d.value("stats", nlohmann::json::object());
-    const size_t skipped = d.value("skipped", nlohmann::json::array()).size();
+    const size_t skipped = list(d, "skipped").size();
     int vg = 0, ig = 0;
     for (const auto& g : dup_groups_) (g.is_video() ? vg : ig)++;
     dupes_vm_.state = ui::DupesVm::State::Results;
@@ -632,49 +696,63 @@ void MainWindow::dupes_on_result(const nlohmann::json& d) {
     for (size_t i = 0; i < scan_roots_.size() && i < 2; ++i) where += (i ? L" and " : L"") + scan_roots_[i].wstring();
     if (scan_roots_.size() > 2) where += std::format(L" (+{})", scan_roots_.size() - 2);
     dupes_vm_.cancelled = d.value("cancelled", false);
-    dupes_vm_.summary = std::format(L"{} {} files in {} \u00B7 {} duplicate group{}",
+    scan_summary_ = std::format(L"{} {} files in {}{}",
                                     dupes_vm_.cancelled ? L"Stopped early. Found" : L"Scanned",
-                                    human_count(st.value("files_scanned", uint64_t{0})), where, vg + ig,
-                                    vg + ig == 1 ? L"" : L"s");
-    if (skipped) dupes_vm_.summary += std::format(L" \u00B7 {} unreadable", skipped);
+                                    human_count(st.value("files_scanned", uint64_t{0})), where,
+                                skipped ? std::format(L" \u00B7 {} unreadable", skipped) : std::wstring());
+    dupes_update_summary();
     if (dupes_vm_.tab == 0 && vg == 0 && ig > 0) dupes_vm_.tab = 1;  // open the tab that has results
     push_dupes();
-    dupes_request_thumbs();
 }
 
+// Loads thumbnails for the cards on screen, a few at a time. Cards scrolled past are never loaded, and
+// nothing is loaded while files are being moved: both would compete for the same disk.
 void MainWindow::dupes_request_thumbs() {
-    size_t n = 0;
-    for (const auto& g : dup_groups_) {
-        if (g.is_video() != (dupes_vm_.tab == 0)) continue;
-        for (const auto& cf : g.items) {
-            auto& f = const_cast<DupFile&>(cf);
-            if (f.removed) continue;
-            if (++n > kMaxThumbsPerTab) return;  // counts loaded ones too: the cap is per tab, not per call
-            if (f.thumb_requested) continue;
-            f.thumb_requested = true;
-            if (f.kind == "image") {  // WIC directly: fast, and covers HEIC/WebP/AVIF/RAW codecs
-                thumbs_->post([path = f.path, key = f.thumb_key, hwnd = hwnd_] {
-                    auto img = imageview::decode(path, 480);
-                    if (!img) return;
-                    auto* r = new ImageReady{ImageReady::Purpose::Thumb, key, img->width, img->height,
-                                             std::move(img->bgra)};
-                    if (!PostMessageW(hwnd, WM_APP_IMAGE_READY, 0, reinterpret_cast<LPARAM>(r))) delete r;
-                });
-            } else {  // video: a frame at 10% from the worker's seek-preview cache
-                worker_send_kind("thumbs.seek_preview",
-                                 {{"path", narrow(f.path.wstring())},
-                                  {"time", f.duration > 0 ? std::min(f.duration * 0.1, 30.0) : 0.0},
-                                  {"exact", true},
-                                  {"max_edge", 480},
-                                  {"cache_mb", settings_.preview_cache_mb}},
-                                 static_cast<int>(ReqKind::Preview), f.thumb_key);
-            }
+    if (!sections_ || sections_->section() != ui::Section::Duplicates || dupes_vm_.busy) return;
+    sections_->trim_images(kFirstThumbKey, kMaxThumbs);
+    for (const int64_t tag : sections_->missing_thumbs()) {
+        if (thumbs_loading_.size() >= kThumbsAtOnce) return;
+        const int vg = ui::group_of(tag);
+        if (vg >= static_cast<int>(dup_view_map_.size())) return;
+        const auto& f = dup_groups_[static_cast<size_t>(dup_view_map_[static_cast<size_t>(vg)])]
+                            .items[static_cast<size_t>(ui::item_of(tag))];
+        if (f.removed || thumbs_failed_.contains(f.thumb_key) || !thumbs_loading_.insert(f.thumb_key).second) continue;
+        if (f.kind == "image") {  // WIC directly: fast, and covers HEIC/WebP/AVIF/RAW codecs
+            decode_thumb(*thumbs_, hwnd_, f.path, f.thumb_key);
+        } else {  // video: a frame at 10% from the worker's seek-preview cache
+            worker_send_kind("thumbs.seek_preview",
+                             {{"path", narrow(f.path.wstring())},
+                              {"time", f.duration > 0 ? std::min(f.duration * 0.1, 30.0) : 0.0},
+                              {"exact", false},  // the nearest keyframe is as good on a card, and far faster
+                              {"max_edge", kThumbEdge},
+                              {"cache_mb", settings_.preview_cache_mb}},
+                             static_cast<int>(ReqKind::Preview), f.thumb_key);
         }
     }
 }
 
+void MainWindow::dupes_thumb_done(int64_t key, bool ok) {
+    if (thumbs_loading_.erase(key) == 0) return;  // from an older scan
+    if (!ok) thumbs_failed_.insert(key);
+    dupes_request_thumbs();
+}
+
+// Leaving the page stops the work without losing it: the worker waits, and carries on afterwards.
+void MainWindow::dupes_pause_scan(bool pause) {
+    if (dupes_vm_.state == ui::DupesVm::State::Scanning && scan_req_ >= 0)
+        worker_send(pause ? "dupes.pause" : "dupes.resume", {{"job", scan_req_}});
+}
+
 void MainWindow::dupes_confirm_recycle(std::vector<std::pair<int, int>> items) {
     if (dupes_vm_.busy || items.empty()) return;
+    // Second line of defence behind the selection rules: never empty a group.
+    std::map<int, int64_t> per_group;
+    for (auto [g, i] : items) ++per_group[g];
+    for (auto [g, n] : per_group)
+        if (n >= std::ranges::count(dup_groups_[static_cast<size_t>(g)].items, false, &DupFile::removed)) {
+            osd(L"One copy must stay", L"Every group keeps at least one file");
+            return;
+        }
     pending_recycle_ = std::move(items);
     ui::ConfirmVm c;
     const size_t n = pending_recycle_.size();
@@ -689,113 +767,192 @@ void MainWindow::dupes_confirm_recycle(std::vector<std::pair<int, int>> items) {
     if (n > 5) c.lines.push_back(std::format(L"and {} more", n - 5));
     c.lines.push_back(L"");
     c.lines.push_back(L"Frees " + human_size(total) + L". You can restore files from the Recycle Bin.");
-    c.lines.push_back(L"The recommended copy is kept. Actions are written to the log.");
+    c.lines.push_back(L"At least one copy in every group is kept.");
     c.confirm_label = L"Move to Recycle Bin";
     dupes_vm_.confirm = std::move(c);
     push_dupes();
 }
 
-void MainWindow::dupes_on_action_result(const nlohmann::json& d) {
-    dupes_vm_.busy = false;
-    int ok = 0, failed = 0;
-    for (const auto& r : d.value("results", nlohmann::json::array())) {
-        const std::filesystem::path p = widen(r.value("path", ""));
-        for (auto& g : dup_groups_)
-            for (auto& f : g.items)
-                if (f.path == p) {
-                    if (r.value("ok", false)) {
-                        f.removed = true;
-                        f.failed = false;
-                        f.status = L"In Recycle Bin";
-                        ++ok;
-                    } else {
-                        f.failed = true;
-                        f.status = widen(r.value("error", "Could not move the file"));
-                        ++failed;
-                    }
-                }
+// Files go one at a time, so one that is locked or missing never stops the others. The worker does all
+// disk access, including the check that another copy still exists: a sleeping drive must not block the UI.
+void MainWindow::dupes_recycle_next() {
+    if (recycle_next_ >= pending_recycle_.size()) {
+        dupes_recycle_finish();
+        return;
     }
-    pending_recycle_.clear();
+    const auto [gi, i] = pending_recycle_[recycle_next_++];
+    const auto& g = dup_groups_[static_cast<size_t>(gi)];
+    auto keep = nlohmann::json::array();
+    for (const auto& o : g.items)
+        if (!o.removed && !o.queued) keep.push_back(narrow(o.path.wstring()));
     push_dupes();
-    if (failed == 0) osd(ok == 1 ? L"1 file moved" : std::format(L"{} files moved", ok), L"Recycle Bin");
-    else osd(std::format(L"{} moved, {} not moved", ok, failed), L"See the cards for the reason");
+    worker_send_kind("dupes.action",
+                     {{"action", "recycle"},
+                      {"paths", nlohmann::json::array({narrow(g.items[static_cast<size_t>(i)].path.wstring())})},
+                      {"keep", std::move(keep)}},
+                     static_cast<int>(ReqKind::Action));
+}
+
+void MainWindow::dupes_on_action_result(const nlohmann::json& d) {
+    recycle_worker_errors_ = 0;
+    const auto results = d.value("results", nlohmann::json::array());
+    if (results.empty()) {
+        dupes_recycle_done(false, L"The worker gave no result");
+        return;
+    }
+    const auto& r = results.front();
+    dupes_recycle_done(r.value("ok", false), widen(r.value("error", "Could not move the file")),
+                       r.value("gone", false));
+}
+
+void MainWindow::dupes_recycle_done(bool ok, const std::wstring& reason, bool gone) {
+    if (!dupes_vm_.busy || recycle_next_ == 0 || recycle_next_ > pending_recycle_.size()) return;
+    const auto [g, i] = pending_recycle_[recycle_next_ - 1];
+    auto& f = dup_groups_[static_cast<size_t>(g)].items[static_cast<size_t>(i)];
+    f.queued = false;
+    if (ok) {
+        f.removed = true;
+        f.selected = f.failed = false;
+        f.status = L"In Recycle Bin";
+        ++recycle_ok_;
+    } else {
+        f.removed = gone;  // nothing left to list
+        if (f.removed) f.selected = false;
+        f.failed = true;
+        f.status = reason;
+        recycle_failures_.push_back(f.path.wstring() + L"  \u00B7  " + reason);
+        log::warn("recycle failed: {} ({})", narrow(f.path.wstring()), narrow(reason));
+    }
+    if (recycle_worker_errors_ >= 3) {  // the worker itself is broken: don't wait for it once per file
+        for (; recycle_next_ < pending_recycle_.size(); ++recycle_next_) {
+            const auto [rg, ri] = pending_recycle_[recycle_next_];
+            auto& rest = dup_groups_[static_cast<size_t>(rg)].items[static_cast<size_t>(ri)];
+            rest.queued = false;
+            recycle_failures_.push_back(rest.path.wstring() + L"  \u00B7  Not tried, the background worker keeps failing");
+        }
+    }
+    dupes_recycle_next();
+}
+
+void MainWindow::dupes_recycle_finish() {
+    dupes_vm_.busy = false;
+    pending_recycle_.clear();
+    recycle_next_ = 0;
+    drop_removed(dup_groups_);
+    dupes_update_summary();
+    push_dupes();
+    if (!recycle_failures_.empty()) sections_->scroll_by(-1e6f);  // the list is at the top
+    const std::wstring moved = recycle_ok_ == 1 ? L"1 file moved" : std::format(L"{} files moved", recycle_ok_);
+    osd(moved, recycle_failures_.empty() ? L"Recycle Bin" : std::format(L"{} not moved", recycle_failures_.size()));
+}
+
+void MainWindow::dupes_update_summary() {
+    const size_t n = dup_groups_.size();
+    dupes_vm_.summary = std::format(L"{} \u00B7 {} duplicate group{}", scan_summary_, n, n == 1 ? L"" : L"s");
+}
+
+ui::DupGroupVm MainWindow::dup_group_vm(int view_group) const {
+    const auto& g = dup_groups_[static_cast<size_t>(dup_view_map_[static_cast<size_t>(view_group)])];
+    ui::DupGroupVm vg;
+    const bool exact = g.match == "exact";
+    const bool video = g.is_video();
+    vg.title = std::format(L"Group {} \u00B7 {}", view_group + 1,
+                           exact   ? (video ? L"Identical video files" : L"Identical image files")
+                           : video ? L"Same video, different file"
+                                   : L"Same picture, different file");
+    if (exact) {
+        vg.match_label = L"Exact \u00B7 100%";
+    } else {
+        const int pct = static_cast<int>(std::round(std::clamp(1.0 - g.distance / 64.0, 0.0, 1.0) * 100.0));
+        vg.match_label = std::format(L"{}% similar", pct);
+    }
+    uint64_t sz = 0;
+    for (size_t i = 0; i < g.items.size(); ++i) {
+        sz += g.items[i].size;
+        if (static_cast<int>(i) != g.best && !g.items[i].removed) ++vg.removable;
+    }
+    const auto& best = g.items[static_cast<size_t>(std::clamp(g.best, 0, static_cast<int>(g.items.size()) - 1))];
+    vg.right_label = std::format(L"{} copies \u00B7 {}", g.items.size(), human_size(sz));
+    if (video && best.duration > 0) vg.right_label = L"Duration " + ui::format_time(best.duration) + L" \u00B7 " + vg.right_label;
+    return vg;
+}
+
+ui::DupItemVm MainWindow::dup_item_vm(int view_group, int item) const {
+    const auto& g = dup_groups_[static_cast<size_t>(dup_view_map_[static_cast<size_t>(view_group)])];
+    const auto i = static_cast<size_t>(item);
+    const auto& f = g.items[i];
+    const bool exact = g.match == "exact";
+    const bool video = g.is_video();
+    const auto& best = g.items[static_cast<size_t>(std::clamp(g.best, 0, static_cast<int>(g.items.size()) - 1))];
+    const int64_t best_px = static_cast<int64_t>(best.width) * best.height;
+    ui::DupItemVm it;
+    it.name = f.path.filename().wstring();
+    it.path = f.path.wstring();
+    if (f.width > 0) it.meta = std::format(L"{}\u00D7{}", f.width, f.height);
+    if (video && f.bitrate > 0)
+        it.meta += std::format(L"{}{:.1f} Mbps", it.meta.empty() ? L"" : L" \u00B7 ", static_cast<double>(f.bitrate) / 1e6);
+    it.meta += (it.meta.empty() ? L"" : L" \u00B7 ") + human_size(f.size);
+    if (video && f.duration > 0) it.meta += L" \u00B7 " + ui::format_time(f.duration);
+    it.best = item == g.best;
+    it.thumb_key = f.thumb_key;
+    it.removed = f.removed;
+    it.selected = f.selected;
+    it.failed = f.failed;
+    it.status = f.status;
+    if (it.best) {
+        it.badge = L"Keep best";
+        bool higher_res = true, higher_rate = true, larger = true;
+        for (size_t j = 0; j < g.items.size(); ++j) {
+            if (j == i) continue;
+            const auto& o = g.items[j];
+            if (static_cast<int64_t>(o.width) * o.height >= best_px) higher_res = false;
+            if (o.bitrate >= f.bitrate) higher_rate = false;
+            if (o.size >= f.size) larger = false;
+        }
+        it.note = exact        ? L"Recommended copy"
+                  : higher_res ? L"Highest resolution"
+                  : higher_rate ? L"Highest bitrate"
+                  : larger      ? L"Largest file"
+                                : L"Recommended copy";
+    } else if (exact) {
+        it.badge = L"Exact copy";
+    } else {
+        it.badge = static_cast<int64_t>(f.width) * f.height < best_px ? L"Lower quality" : L"Similar";
+    }
+    return it;
 }
 
 void MainWindow::push_dupes() {
     if (!sections_) return;
-    ui::DupesVm vm = dupes_vm_;
-    vm.groups.clear();
     dup_view_map_.clear();
-    vm.video_groups = vm.image_groups = 0;
-    int number = 0;
+    ui::DupesVm vm = dupes_vm_;
+    uint64_t selected_bytes = 0;
     for (size_t gi = 0; gi < dup_groups_.size(); ++gi) {
         const auto& g = dup_groups_[gi];
         (g.is_video() ? vm.video_groups : vm.image_groups)++;
         if (g.is_video() != (vm.tab == 0)) continue;
-        ++number;
         dup_view_map_.push_back(static_cast<int>(gi));
-        ui::DupGroupVm vg;
-        const bool exact = g.match == "exact";
-        const bool video = g.is_video();
-        vg.title = std::format(L"Group {} \u00B7 {}", number,
-                               exact   ? (video ? L"Identical video files" : L"Identical image files")
-                               : video ? L"Same video, different file"
-                                       : L"Same picture, different file");
-        if (exact) vg.match_label = L"Exact \u00B7 100%";
-        else {
-            const int pct = static_cast<int>(std::round(std::clamp(1.0 - g.distance / 64.0, 0.0, 1.0) * 100.0));
-            vg.match_label = std::format(L"{}% similar", pct);
-        }
-        uint64_t sz = 0;
-        for (const auto& f : g.items) sz += f.size;
-        const auto& best = g.items[static_cast<size_t>(std::clamp(g.best, 0, static_cast<int>(g.items.size()) - 1))];
-        vg.right_label = std::format(L"{} copies \u00B7 {}", g.items.size(), human_size(sz));
-        if (video && best.duration > 0) vg.right_label = L"Duration " + ui::format_time(best.duration) + L" \u00B7 " + vg.right_label;
-        const int64_t best_px = static_cast<int64_t>(best.width) * best.height;
-        for (size_t i = 0; i < g.items.size(); ++i) {
-            const auto& f = g.items[i];
-            ui::DupItemVm it;
-            it.name = f.path.filename().wstring();
-            it.path = f.path.wstring();
-            std::wstring meta;
-            if (f.width > 0) meta = std::format(L"{}\u00D7{}", f.width, f.height);
-            if (video && f.bitrate > 0) meta += std::format(L"{}{:.1f} Mbps", meta.empty() ? L"" : L" \u00B7 ", f.bitrate / 1e6);
-            meta += (meta.empty() ? L"" : L" \u00B7 ") + human_size(f.size);
-            if (video && f.duration > 0) meta += L" \u00B7 " + ui::format_time(f.duration);
-            it.meta = meta;
-            it.best = static_cast<int>(i) == g.best;
-            it.thumb_key = f.thumb_key;
-            it.removed = f.removed;
-            it.failed = f.failed;
-            it.status = f.status;
-            if (it.best) {
-                it.badge = L"Keep best";
-                bool higher_res = true, higher_rate = true, larger = true;
-                for (size_t j = 0; j < g.items.size(); ++j) {
-                    if (j == i) continue;
-                    const auto& o = g.items[j];
-                    if (static_cast<int64_t>(o.width) * o.height >= best_px) higher_res = false;
-                    if (o.bitrate >= f.bitrate) higher_rate = false;
-                    if (o.size >= f.size) larger = false;
-                }
-                it.note = exact        ? L"Recommended copy"
-                          : higher_res ? L"Highest resolution"
-                          : higher_rate ? L"Highest bitrate"
-                          : larger      ? L"Largest file"
-                                        : L"Recommended copy";
-            } else if (exact) {
-                it.badge = L"Exact copy";
-            } else {
-                it.badge = static_cast<int64_t>(f.width) * f.height < best_px ? L"Lower quality" : L"Similar";
+        vm.group_sizes.push_back(static_cast<int>(g.items.size()));
+        for (const auto& f : g.items)
+            if (f.selected && !f.removed) {
+                ++vm.selected;
+                selected_bytes += f.size;
             }
-            if (!it.best && !f.removed) ++vg.removable;
-            vg.items.push_back(std::move(it));
-        }
-        vm.groups.push_back(std::move(vg));
     }
-    dupes_vm_.video_groups = vm.video_groups;
-    dupes_vm_.image_groups = vm.image_groups;
-    sections_->set_dupes(vm);
+    vm.group = [this](int g) { return dup_group_vm(g); };
+    vm.item = [this](int g, int i) { return dup_item_vm(g, i); };
+    vm.all_selected = all_selected(dup_groups_, vm.tab == 0);
+    if (vm.selected > 0) vm.selected_text = std::format(L"{} selected \u00B7 {}", vm.selected, human_size(selected_bytes));
+    if (!vm.busy) {
+        vm.failures = recycle_failures_;
+    } else if (recycle_next_ > 0 && recycle_next_ <= pending_recycle_.size()) {
+        const auto [g, i] = pending_recycle_[recycle_next_ - 1];
+        vm.moving_name = dup_groups_[static_cast<size_t>(g)].items[static_cast<size_t>(i)].path.filename().wstring();
+        vm.moving_done = static_cast<int>(recycle_next_) - 1;
+        vm.moving_total = static_cast<int>(pending_recycle_.size());
+    }
+    sections_->set_dupes(std::move(vm));
+    dupes_request_thumbs();
 }
 
 // ----- text capture page -------------------------------------------------------------------------

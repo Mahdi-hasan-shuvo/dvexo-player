@@ -23,7 +23,7 @@ namespace {
 constexpr UINT WM_APP_VIEWER_IMAGE = WM_APP + 10;
 constexpr UINT_PTR kTimerAnim = 7;
 constexpr int kFirstPaintEdge = 2560;  // sharp when fitted on a 1440p screen, quick to decode
-constexpr int kMaxEdge = 12000;        // full-resolution cap (Direct2D allows 16384)
+constexpr int kMaxEdge = 16384;        // full resolution; the largest bitmap Direct2D allows
 
 // Formats every Windows can decode: a failure means the file is damaged. Others (HEIC, AVIF, WebP, RAW)
 // can be listed by WIC while the codec inside is missing, so mpv gets a try first.

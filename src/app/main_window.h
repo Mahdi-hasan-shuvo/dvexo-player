@@ -6,6 +6,7 @@
 //   main_window_media.cpp    opening files, playlist, resume, settings persistence
 //   main_window_image.cpp    image viewer          main_window_preview.cpp   seek-bar previews
 //   main_window_sections.cpp section pages         main_window_settings.cpp  settings page
+#include "app/dup_selection.h"
 #include "core/media_store.h"
 #include "imageview/wic_decoder.h"
 #include "core/mpv_player.h"
@@ -27,6 +28,7 @@
 #include <functional>
 #include <list>
 #include <map>
+#include <set>
 #include <mutex>
 #include <thread>
 #include <filesystem>
@@ -64,6 +66,7 @@ private:
 
 struct LaunchOptions {
     std::vector<std::filesystem::path> files;
+    std::filesystem::path data_root;    // --data-root <dir>: isolated test instance
     std::filesystem::path perf_report;  // --perf-report <file>: write startup metrics as JSON
     bool perf_exit = false;             // --perf-exit: quit after first frame (or 3 s idle)
     bool perf_full = false;             // --perf-full: + 10 s playback CPU/RAM and 10 seek latencies
@@ -156,6 +159,15 @@ private:
     void dupes_on_action_result(const nlohmann::json& d);
     void dupes_request_thumbs();
     void dupes_confirm_recycle(std::vector<std::pair<int, int>> items);
+    void dupes_recycle_next();
+    void dupes_recycle_done(bool ok, const std::wstring& reason, bool gone = false);
+    void dupes_recycle_finish();
+    void dupes_update_summary();
+    void dupes_pause_scan(bool pause);
+    void dupes_thumb_done(int64_t key, bool ok);
+    ui::DupGroupVm dup_group_vm(int view_group) const;
+    ui::DupItemVm dup_item_vm(int view_group, int item) const;
+    void report_error(const char* what) noexcept;  // an unexpected error: log it, tell the user, carry on
     void push_dupes();
     void ocr_page_capture();
     void ocr_page_open_image();
@@ -226,37 +238,24 @@ private:
     std::unique_ptr<ui::SectionsView> sections_;
     bool nav_pressed_ = false;  // player section: a press that started on the nav
     std::unique_ptr<TaskQueue> tasks_;   // worker IPC + user-initiated decodes (short, in order)
-    std::unique_ptr<TaskQueue> thumbs_;  // duplicate thumbnails (bulk, replaced on each scan)
+    std::unique_ptr<TaskQueue> thumbs_;  // thumbnails and full-size pictures (slower decodes)
     bool cancel_pending_ = false;
     std::shared_ptr<worker::WorkerClient> worker_;
 
     // Duplicate finder (results from worker.exe; files are only touched through dupes.action).
-    struct DupFile {
-        std::filesystem::path path;
-        std::string kind;  // video | image
-        uint64_t size = 0;
-        double duration = 0;
-        int width = 0, height = 0;
-        int64_t bitrate = 0;
-        int64_t thumb_key = 0;
-        bool thumb_requested = false;
-        bool removed = false, failed = false;
-        std::wstring status;
-    };
-    struct DupGroup {
-        std::string match;  // exact | similar_video | similar_image
-        double distance = 0;
-        int best = 0;
-        std::vector<DupFile> items;
-        [[nodiscard]] bool is_video() const;
-    };
     std::vector<DupGroup> dup_groups_;
     ui::DupesVm dupes_vm_;
     std::vector<std::filesystem::path> scan_roots_;
     int64_t scan_req_ = -1, action_req_ = -1;
     std::vector<int> dup_view_map_;  // page group index -> dup_groups_ index
-    std::vector<std::pair<int, int>> pending_recycle_;
+    std::vector<std::pair<int, int>> pending_recycle_;  // confirmed files, moved one at a time
+    size_t recycle_next_ = 0;                           // next entry of pending_recycle_
+    int recycle_ok_ = 0, recycle_worker_errors_ = 0;    // worker errors in a row
+    std::vector<std::wstring> recycle_failures_;        // "path: reason", shown until dismissed
+    std::wstring scan_summary_;                         // summary line without the group count
     int64_t next_thumb_key_ = 1ll << 32;
+    std::set<int64_t> thumbs_loading_, thumbs_failed_;  // thumbnail keys
+    int64_t last_error_ms_ = 0;
 
     // Image viewer.
     std::unique_ptr<ui::ImageView> image_view_;

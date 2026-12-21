@@ -81,10 +81,14 @@ void MainWindow::export_clip() {
     clip_thread_ = std::thread([this, req, hwnd = hwnd_] {
         auto* o = new ClipOutcome;
         o->output = req.output;
-        auto st = core::export_clip_lossless(req, {}, &clip_cancel_);
-        o->ok = st.ok();
-        if (!st) o->error = widen(st.error());
-        PostMessageW(hwnd, WM_APP_CLIP_DONE, 0, reinterpret_cast<LPARAM>(o));
+        try {
+            auto st = core::export_clip_lossless(req, {}, &clip_cancel_);
+            o->ok = st.ok();
+            if (!st) o->error = widen(st.error());
+        } catch (const std::exception& e) {
+            o->error = widen(e.what());
+        }
+        if (!PostMessageW(hwnd, WM_APP_CLIP_DONE, 0, reinterpret_cast<LPARAM>(o))) delete o;
     });
 }
 

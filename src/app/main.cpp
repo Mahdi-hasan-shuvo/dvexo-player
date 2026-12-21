@@ -25,7 +25,10 @@ Args parse_args() {
     LPWSTR* argv = CommandLineToArgvW(GetCommandLineW(), &argc);
     for (int i = 1; i < argc; ++i) {
         std::wstring s = argv[i];
-        if (s == L"--perf-report" && i + 1 < argc) a.options.perf_report = argv[++i];
+        if (s == L"--data-root" && i + 1 < argc) {  // tests: own settings, cache, logs and worker
+            a.options.data_root = std::filesystem::absolute(argv[++i]);
+            dvexo::paths::set_root_override(a.options.data_root);
+        } else if (s == L"--perf-report" && i + 1 < argc) a.options.perf_report = argv[++i];
         else if (s == L"--perf-exit") a.options.perf_exit = true;
         else if (s == L"--perf-full") a.options.perf_full = a.options.perf_exit = true;
         else if (!s.starts_with(L"--")) {
@@ -55,14 +58,14 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR cmd, int show_cmd) {
     }
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     dvexo::platform::set_app_user_model_id();
+    auto args = parse_args();  // first: it may move the data folder
     dvexo::log::init(L"player");
     dvexo::platform::install_crash_handler({.prefix = L"player"});
-    auto args = parse_args();
-    const bool benchmark = !args.options.perf_report.empty();
+    const bool standalone = !args.options.perf_report.empty() || !args.options.data_root.empty();
 
     // Single instance: later launches hand their files to the running window and exit.
     dvexo::platform::SingleInstance instance;
-    if (!benchmark && !instance.try_become_primary()) {
+    if (!standalone && !instance.try_become_primary()) {
         if (dvexo::platform::forward_to_primary(args.raw, 2000)) return 0;
         // The primary is hung or still starting: open our own window rather than nothing.
     }

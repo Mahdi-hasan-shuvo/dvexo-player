@@ -95,9 +95,14 @@ inline constexpr float app_icon = 24;           // beside the wordmark
 inline constexpr float app_icon_large = 88;     // empty player
 inline constexpr float nav_h = 56;              // section navigation strip
 inline constexpr float nav_pill_h = 32;
-inline constexpr float page_max_w = 1120;       // section page content width cap
+inline constexpr float page_max_w = 1760;       // Text capture and Audio; Duplicates uses the full width
 inline constexpr float page_pad = 24;
 inline constexpr float card_min_w = 300;        // duplicate cards: columns = width / this
+inline constexpr float card_max_w = 480;
+inline constexpr float checkbox = 22;
+// Page zoom, on top of the Windows DPI scale: 1 up to zoom_from, rising to zoom_max at zoom_to.
+inline constexpr float zoom_from = 1280, zoom_to = 3840, zoom_max = 1.5f;
+inline constexpr float zoom_min_h = 720;        // a zoomed page always shows at least this height
 inline constexpr float button_h = 32;
 inline constexpr float dialog_w = 440;
 inline constexpr float settings_max_w = 720;    // settings column

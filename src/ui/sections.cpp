@@ -27,6 +27,7 @@ constexpr NavItem kNav[] = {
     {Section::Audio, L"Audio & Mini", Icon::AudioTrack},
 };
 
+constexpr float kDupBarH = 48;  // selection toolbar
 constexpr float kNavIcon = 16, kNavItemPad = 12, kNavGap = 6;
 
 void fill_round(Graphics& g, ID2D1DeviceContext* dc, const RectF& r, float radius, const t::Rgba& c) {
@@ -39,6 +40,12 @@ void stroke_round(Graphics& g, ID2D1DeviceContext* dc, const RectF& r, float rad
     dc->DrawRoundedRectangle(D2D1::RoundedRect(d, radius, radius), g.brush(c), width);
 }
 
+void zoom_context(ID2D1DeviceContext* dc, float zoom) {
+    D2D1_MATRIX_3X2_F m;
+    dc->GetTransform(&m);
+    dc->SetTransform(D2D1::Matrix3x2F::Scale(zoom, zoom) * *D2D1::Matrix3x2F::ReinterpretBaseType(&m));
+}
+
 }  // namespace
 
 SectionsView::SectionsView(Graphics& g) : g_(g) {
@@ -48,14 +55,27 @@ SectionsView::SectionsView(Graphics& g) : g_(g) {
 SectionsView::~SectionsView() = default;
 
 void SectionsView::resize(float w, float h) {
-    if (w == w_ && h == h_) return;
-    w_ = w;
-    h_ = h;
-    nav_->set_bounds({0, 0, w, t::size::nav_h});
+    if (w == win_w_ && h == win_h_) return;
+    win_w_ = w;
+    win_h_ = h;
+    apply_zoom();
     if (page_) page_->set_bounds({0, 0, w, h});
     draw_nav();
     if (on_page()) draw_page();
     g_.commit();
+}
+
+// Text, thumbnails, buttons and spacing all grow together with the window (like clamp() in CSS).
+void SectionsView::apply_zoom() {
+    zoom_ = 1;
+    if (on_page()) {
+        const float grow = (win_w_ - t::size::zoom_from) / (t::size::zoom_to - t::size::zoom_from);
+        zoom_ = 1 + (t::size::zoom_max - 1) * std::clamp(grow, 0.0f, 1.0f);
+        zoom_ = std::max(1.0f, std::min(zoom_, win_h_ / t::size::zoom_min_h));
+    }
+    w_ = win_w_ / zoom_;
+    h_ = win_h_ / zoom_;
+    nav_->set_bounds({0, 0, win_w_, t::size::nav_h * zoom_});
 }
 
 // ----- section switching -----------------------------------------------------------------------
@@ -65,11 +85,13 @@ void SectionsView::set_section(Section s) {
     section_ = s;
     hover_id_ = press_id_ = drag_id_ = sid::None;
     region_drag_ = false;
+    apply_zoom();
     if (on_page()) {
         if (!page_) {
             page_ = std::make_unique<Layer>(g_, kZPage);
-            page_->set_bounds({0, 0, w_, h_});
+            page_->set_bounds({0, 0, win_w_, win_h_});
         }
+        page_->set_bounds({0, 0, win_w_, win_h_});
         page_->set_visible(true);
         page_->fade_to(1.0f, 0);
         draw_page();
@@ -94,13 +116,13 @@ void SectionsView::show_nav_in_player(bool show) {
 void SectionsView::set_nav_enabled(bool on) {
     if (on == nav_enabled_) return;
     nav_enabled_ = on;
-    nav_->set_visible(on);
+    nav_->set_visible(on || on_page());  // pages keep their navigation in fullscreen
     if (on) nav_->fade_to(on_page() || nav_shown_player_ ? 1.0f : 0.0f, 0);
     g_.commit();
 }
 
-void SectionsView::set_dupes(const DupesVm& vm) {
-    dupes_ = vm;
+void SectionsView::set_dupes(DupesVm vm) {
+    dupes_ = std::move(vm);
     if (section_ == Section::Duplicates) {
         draw_page();
         g_.commit();
@@ -130,7 +152,7 @@ void SectionsView::set_image(int64_t key, const uint8_t* bgra, int w, int h, int
         D2D1_BITMAP_OPTIONS_NONE, D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED));
     if (FAILED(g_.dc()->CreateBitmap({static_cast<UINT32>(w), static_cast<UINT32>(h)}, bgra, stride, p, bmp.put())))
         return;
-    images_[key] = std::move(bmp);
+    images_[key] = {std::move(bmp), draw_serial_};
     if (on_page()) {
         draw_page();
         g_.commit();
@@ -141,6 +163,15 @@ void SectionsView::clear_images(int64_t from_key, int64_t to_key) {
     for (auto it = images_.lower_bound(from_key); it != images_.end() && it->first < to_key;) it = images_.erase(it);
 }
 
+void SectionsView::trim_images(int64_t from_key, size_t keep) {
+    std::vector<std::pair<uint64_t, int64_t>> old;  // last drawn, key
+    size_t n = 0;
+    for (auto it = images_.lower_bound(from_key); it != images_.end(); ++it, ++n)
+        if (it->second.drawn < draw_serial_) old.emplace_back(it->second.drawn, it->first);
+    std::ranges::sort(old);
+    for (size_t i = 0; i < old.size() && n > keep; ++i, --n) images_.erase(old[i].second);
+}
+
 // ----- drawing helpers ---------------------------------------------------------------------------
 
 float SectionsView::text(ID2D1DeviceContext* dc, std::wstring_view s, const t::type::Style& st, float x, float y,
@@ -149,7 +180,9 @@ float SectionsView::text(ID2D1DeviceContext* dc, std::wstring_view s, const t::t
     const float line = st.size * t::type::line_height;
     auto l = g_.layout(s, st, max_w, line * static_cast<float>(max_lines) + 1.0f, align);
     if (!l) return 0;
-    l->SetWordWrapping(max_lines == 1 ? DWRITE_WORD_WRAPPING_NO_WRAP : DWRITE_WORD_WRAPPING_WRAP);
+    // Lines exactly as high as the space reserved for them, or the last one would not be shown.
+    if (max_lines > 1) l->SetLineSpacing(DWRITE_LINE_SPACING_METHOD_UNIFORM, line, line * 0.8f);
+    l->SetWordWrapping(max_lines == 1 ? DWRITE_WORD_WRAPPING_NO_WRAP : DWRITE_WORD_WRAPPING_EMERGENCY_BREAK);
     wil::com_ptr<IDWriteInlineObject> ellipsis;
     if (SUCCEEDED(g_.dwrite()->CreateEllipsisTrimmingSign(l.get(), ellipsis.put()))) {
         const DWRITE_TRIMMING tr{DWRITE_TRIMMING_GRANULARITY_CHARACTER, 0, 0};
@@ -246,14 +279,15 @@ void SectionsView::slider(ID2D1DeviceContext* dc, const RectF& r, double fractio
 
 void SectionsView::image_cover(ID2D1DeviceContext* dc, int64_t key, const RectF& r, bool fit) {
     auto it = images_.find(key);
-    if (it == images_.end() || !it->second) return;
-    const D2D1_SIZE_F sz = it->second->GetSize();  // DIPs at 96 dpi == pixels
+    if (it == images_.end() || !it->second.bitmap) return;
+    it->second.drawn = draw_serial_;
+    const D2D1_SIZE_F sz = it->second.bitmap->GetSize();  // DIPs at 96 dpi == pixels
     if (sz.width <= 0 || sz.height <= 0) return;
     if (fit) {
         const float s = std::min(r.w / sz.width, r.h / sz.height);
         const float dw = sz.width * s, dh = sz.height * s;
         const D2D1_RECT_F d{r.x + (r.w - dw) / 2, r.y + (r.h - dh) / 2, r.x + (r.w + dw) / 2, r.y + (r.h + dh) / 2};
-        dc->DrawBitmap(it->second.get(), d, 1.0f, D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC, nullptr);
+        dc->DrawBitmap(it->second.bitmap.get(), d, 1.0f, D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC, nullptr);
         return;
     }
     // Cover: crop the source to the destination's aspect ratio.
@@ -268,11 +302,11 @@ void SectionsView::image_cover(ID2D1DeviceContext* dc, int64_t key, const RectF&
         src.top = (sz.height - ch) / 2;
         src.bottom = src.top + ch;
     }
-    dc->DrawBitmap(it->second.get(), r.d2d(), 1.0f, D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC, &src);
+    dc->DrawBitmap(it->second.bitmap.get(), r.d2d(), 1.0f, D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC, &src);
 }
 
-RectF SectionsView::content_rect() const {
-    const float cw = std::max(200.0f, std::min(t::size::page_max_w, w_ - 2 * t::size::page_pad));
+RectF SectionsView::content_rect(float max_w) const {
+    const float cw = std::max(200.0f, std::min(max_w, w_ - 2 * t::size::page_pad));
     return {(w_ - cw) / 2, t::size::nav_h, cw, std::max(0.0f, h_ - t::size::nav_h)};
 }
 
@@ -300,6 +334,7 @@ void SectionsView::draw_nav() {
     const RectF pill{std::round((w_ - pill_w) / 2), (t::size::nav_h - ph) / 2, pill_w, ph};
     nav_x_ = pill.x;
     nav_->draw([&](ID2D1DeviceContext* dc) {
+        zoom_context(dc, zoom_);
         if (page) {
             dc->FillRectangle(D2D1::RectF(0, 0, w_, t::size::nav_h), g_.brush(t::color::bg));
             dc->FillRectangle(D2D1::RectF(0, t::size::nav_h - 1, w_, t::size::nav_h), g_.brush(t::color::line));
@@ -347,8 +382,13 @@ void SectionsView::draw_nav() {
 
 void SectionsView::draw_page() {
     if (!page_ || !on_page() || w_ <= 0) return;
+    const float& scroll = scroll_[static_cast<int>(section_)];
+    const float before = scroll;
     page_->draw([&](ID2D1DeviceContext* dc) {
+        zoom_context(dc, zoom_);
         hits_.clear();
+        missing_thumbs_.clear();
+        ++draw_serial_;
         dc->FillRectangle(D2D1::RectF(0, 0, w_, h_), g_.brush(t::color::bg));
         switch (section_) {
         case Section::Duplicates: draw_dupes(dc); break;
@@ -358,6 +398,7 @@ void SectionsView::draw_page() {
         case Section::Player: break;
         }
     });
+    if (scroll < before) draw_page();  // the page got shorter: draw again at the corrected position
 }
 
 namespace {
@@ -382,7 +423,7 @@ std::wstring_view section_title(Section s) {
 }  // namespace
 
 void SectionsView::draw_dupes(ID2D1DeviceContext* dc) {
-    const RectF c = content_rect();
+    const RectF c = content_rect(w_);  // full width: more columns on wide screens
     const auto& d = dupes_;
     float& scroll = scroll_[static_cast<int>(Section::Duplicates)];
     float y = c.y + t::space::s5 - scroll;
@@ -467,7 +508,7 @@ void SectionsView::draw_dupes(ID2D1DeviceContext* dc) {
             fill_round(g_, dc, {track.x, track.y, track.w * static_cast<float>(std::clamp(d.progress, 0.0, 1.0)), 4},
                        2, t::color::accent);
         text(dc, d.current, t::type::caption, px, card.y + 70, pw, t::color::text_faint);
-        text(dc, L"Scanning runs in the background worker. You can keep watching while it works.",
+        text(dc, L"The scan pauses when you leave this page and continues when you come back.",
              t::type::caption, px, card.y + 98, pw, t::color::text_muted);
         y = card.bottom() + t::space::s5;
         break;
@@ -484,7 +525,7 @@ void SectionsView::draw_dupes(ID2D1DeviceContext* dc) {
         break;
     }
     case DupesVm::State::Results: {
-        if (d.groups.empty()) {
+        if (d.group_sizes.empty()) {
             y = empty_block(*this, g_, dc, mid, y + t::space::s6, d.cancelled ? Icon::Duplicate : Icon::Check);
             text(dc, d.cancelled ? L"Scan cancelled" : d.tab == 0 ? L"No duplicate videos found" : L"No duplicate images found", t::type::title, c.x, y,
                  c.w, t::color::text, 1, DWRITE_TEXT_ALIGNMENT_CENTER);
@@ -494,110 +535,27 @@ void SectionsView::draw_dupes(ID2D1DeviceContext* dc) {
             y += 40;
             break;
         }
-        const float gap = t::space::s4;
-        for (size_t gi = 0; gi < d.groups.size(); ++gi) {
-            const auto& grp = d.groups[gi];
-            // Group header.
-            const float title_w = text_w(grp.title, t::type::title);
-            text(dc, grp.title, t::type::title, c.x, y, c.w * 0.6f, t::color::text);
-            const float mx = c.x + std::min(title_w, c.w * 0.6f) + t::space::s3;
-            const float mw = text_w(grp.match_label, t::type::label) + 2 * t::space::s3;
-            const RectF pill{mx, y, mw, 22};
-            fill_round(g_, dc, pill, t::radius::pill, t::color::accent_soft);
-            text(dc, grp.match_label, {12.5f, 500, 0.1f, true}, pill.x + t::space::s3, pill.y + 3, mw,
-                 t::color::accent);
-            float rx = c.right();
-            if (grp.removable > 0) {
-                const std::wstring lbl = std::format(L"Recycle {} other{}", grp.removable, grp.removable == 1 ? L"" : L"s");
-                const float bw = button_width(lbl, false);
-                rx -= bw;
-                button(dc, rx, y - 5, lbl, sid::DupRecycleGroup, static_cast<int64_t>(gi), kGhost, !d.busy);
-                rx -= t::space::s3;
+        const float bar_y = y - t::space::s3;
+        y = bar_y + kDupBarH + t::space::s3;
+        if (!d.failures.empty()) {
+            const float line = t::type::caption.size * t::type::line_height + 4;
+            const RectF box{c.x, y, c.w, 60 + line * static_cast<float>(d.failures.size())};
+            fill_round(g_, dc, box, t::radius::md, t::color::surface);
+            stroke_round(g_, dc, box, t::radius::md, t::color::danger_line);
+            text(dc, std::format(L"{} file{} could not be moved", d.failures.size(), d.failures.size() == 1 ? L"" : L"s"),
+                 t::type::body_strong, box.x + t::space::s4, box.y + 14, box.w - 160, t::color::danger);
+            const float bw = button_width(L"Dismiss", false);
+            button(dc, box.right() - t::space::s3 - bw, box.y + t::space::s2, L"Dismiss", sid::DupDismissFailures, 0, kGhost);
+            float ly = box.y + 44;
+            for (const auto& f : d.failures) {
+                if (ly > 0 && ly < h_)
+                    text(dc, f, t::type::caption, box.x + t::space::s4, ly, box.w - 2 * t::space::s4, t::color::text_muted);
+                ly += line;
             }
-            text(dc, grp.right_label, t::type::meta, pill.right() + t::space::s3, y + 3, rx - pill.right() - t::space::s3,
-                 t::color::text_muted, 1, DWRITE_TEXT_ALIGNMENT_TRAILING);
-            y += 22 + t::space::s3;
-
-            // Cards.
-            const int n = static_cast<int>(grp.items.size());
-            const int cols = std::clamp(static_cast<int>((c.w + gap) / (t::size::card_min_w + gap)), 1, std::min(n, 3));
-            const float cw = (c.w - gap * static_cast<float>(cols - 1)) / static_cast<float>(cols);
-            const float thumb_h = std::min(200.0f, std::round(cw * 9.0f / 16.0f));
-            const float card_h = thumb_h + 178;
-            for (int i = 0; i < n; ++i) {
-                const auto& it = grp.items[static_cast<size_t>(i)];
-                const int col = i % cols, row = i / cols;
-                const RectF card{c.x + static_cast<float>(col) * (cw + gap), y + static_cast<float>(row) * (card_h + gap),
-                                 cw, card_h};
-                if (card.bottom() < t::size::nav_h || card.y > h_) continue;  // off screen
-                const int64_t tag = pack_item(static_cast<int>(gi), i);
-                fill_round(g_, dc, card, t::radius::md, t::color::surface);
-                stroke_round(g_, dc, card, t::radius::md, it.best && !it.removed ? t::color::accent : t::color::line,
-                             it.best ? 1.5f : 1.0f);
-                const float px = card.x + t::space::s3, pw = card.w - 2 * t::space::s3;
-                const RectF th{px, card.y + t::space::s3, pw, thumb_h};
-                fill_round(g_, dc, th, t::radius::sm, t::color::surface_raised);
-                if (it.thumb_key && images_.contains(it.thumb_key)) {
-                    dc->PushAxisAlignedClip(th.d2d(), D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
-                    image_cover(dc, it.thumb_key, th, false);
-                    dc->PopAxisAlignedClip();
-                } else {
-                    draw_icon(g_, dc, d.tab == 0 ? Icon::Play : Icon::Image, th.x + th.w / 2 - 12, th.y + th.h / 2 - 12,
-                              24, t::color::text_faint);
-                }
-                // Badge.
-                if (!it.badge.empty()) {
-                    const float bw = text_w(it.badge, t::type::label) + 2 * t::space::s2;
-                    const RectF b{th.x + t::space::s2, th.y + t::space::s2, bw, 22};
-                    fill_round(g_, dc, b, t::radius::sm, it.best ? t::color::accent : t::color::overlay_scrim);
-                    text(dc, it.badge, t::type::label, b.x + t::space::s2, b.y + 3, bw,
-                         it.best ? t::color::accent_on : t::color::text);
-                }
-                // Hidden hit on the thumbnail: play the file.
-                if (th.bottom() > t::size::nav_h && !it.removed) {
-                    if (hover_id_ == sid::DupPlay && hover_tag_ == tag && !hover_nav_) {
-                        dc->FillRectangle(th.d2d(), g_.brush(t::color::image_scrim));
-                        dc->FillEllipse(D2D1::Ellipse({th.x + th.w / 2, th.y + th.h / 2}, 22, 22),
-                                        g_.brush(t::color::overlay_scrim));
-                        draw_icon(g_, dc, Icon::Play, th.x + th.w / 2 - 10, th.y + th.h / 2 - 10, 20, t::color::text);
-                    }
-                    hits_.push_back({th, sid::DupPlay, tag, true});
-                }
-                float ty = th.bottom() + 10;
-                text(dc, it.name, t::type::body_strong, px, ty, pw, t::color::text);
-                ty += 22;
-                text(dc, it.meta, t::type::meta, px, ty, pw, t::color::text_muted);
-                ty += 22;
-                text(dc, it.path, t::type::caption, px, ty, pw, t::color::text_faint, 2);
-                // Footer.
-                const float fy = card.bottom() - t::space::s3 - t::size::button_h;
-                dc->FillRectangle(D2D1::RectF(px, fy - 10, px + pw, fy - 9), g_.brush(t::color::line));
-                button(dc, px, fy, L"Open folder", sid::DupOpenFolder, tag, kSecondary, true, Icon::Folder);
-                const float right_x = px + button_width(L"Open folder", true) + t::space::s2;
-                const float avail = px + pw - right_x;
-                if (it.removed || it.failed) {
-                    text(dc, it.status, t::type::label, right_x, fy + 7, avail,
-                         it.failed ? t::color::danger : t::color::text_muted, 1, DWRITE_TEXT_ALIGNMENT_TRAILING);
-                }
-                if (!it.removed && it.best && !it.failed) {
-                    text(dc, it.note, t::type::label, right_x, fy + 7, avail, t::color::accent, 1,
-                         DWRITE_TEXT_ALIGNMENT_TRAILING);
-                } else if (!it.removed && !it.best) {
-                    const std::wstring_view lbl = avail > button_width(L"Move to Recycle Bin", false)
-                                                      ? std::wstring_view(L"Move to Recycle Bin")
-                                                      : std::wstring_view(L"Recycle");
-                    const float bw = button_width(lbl, false);
-                    button(dc, px + pw - bw, fy, lbl, sid::DupRecycle, tag, kDestructive, !d.busy);
-                }
-                if (it.removed) {  // dim a removed card
-                    dc->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(card.x, card.y, card.right(), fy - 12),
-                                                               t::radius::md, t::radius::md),
-                                             g_.brush(t::color::removed_veil));
-                }
-            }
-            const int rows = (n + cols - 1) / cols;
-            y += static_cast<float>(rows) * (card_h + gap) + t::space::s4;
+            y = box.bottom() + t::space::s5;
         }
+        y = draw_dup_groups(dc, c, y);
+        draw_dup_toolbar(dc, bar_y);  // last: it covers cards scrolled underneath
         break;
     }
     }
@@ -606,6 +564,189 @@ void SectionsView::draw_dupes(ID2D1DeviceContext* dc) {
     if (scroll > max_scroll) scroll = max_scroll;
 
     if (d.confirm) draw_confirm(dc, *d.confirm);
+}
+
+// Groups sit side by side while they fit, so a wide window shows several groups per row.
+float SectionsView::draw_dup_groups(ID2D1DeviceContext* dc, const RectF& c, float y) {
+    const auto& d = dupes_;
+    const float gap = t::space::s4;
+    const int fit = std::max(1, static_cast<int>((c.w + gap) / (t::size::card_min_w + gap)));
+    struct Block {
+        int col, row, span;
+    };
+    std::vector<Block> blocks;
+    std::vector<int> row_lines;  // lines of cards in each row of groups
+    int cols = 1, used = 0;
+    for (const int n : d.group_sizes) {
+        const int span = std::clamp(n, 1, fit);
+        if (row_lines.empty() || used + span > fit) {
+            row_lines.push_back(0);
+            used = 0;
+        }
+        blocks.push_back({used, static_cast<int>(row_lines.size()) - 1, span});
+        used += span;
+        cols = std::max(cols, used);
+        row_lines.back() = std::max(row_lines.back(), (n + span - 1) / span);
+    }
+    const float cw =
+        std::min(t::size::card_max_w, (c.w - gap * static_cast<float>(cols - 1)) / static_cast<float>(cols));
+    const float thumb_h = std::round((cw - 2 * t::space::s3) * 9.0f / 16.0f);
+    const float card_h = thumb_h + 178;
+    constexpr float head_h = 62;
+    std::vector<float> row_y;
+    for (const int lines : row_lines) {
+        row_y.push_back(y);
+        y += head_h + static_cast<float>(lines) * (card_h + gap) + t::space::s3;
+    }
+    for (size_t gi = 0; gi < d.group_sizes.size(); ++gi) {
+        const Block& b = blocks[gi];
+        const float gx = c.x + static_cast<float>(b.col) * (cw + gap), gy = row_y[static_cast<size_t>(b.row)];
+        const float gw = static_cast<float>(b.span) * (cw + gap) - gap;
+        const int n = d.group_sizes[gi];
+        const int lines = (n + b.span - 1) / b.span;
+        if (gy > h_ || gy + head_h + static_cast<float>(lines) * (card_h + gap) < t::size::nav_h) continue;
+        const DupGroupVm grp = d.group(static_cast<int>(gi));
+        // Group header: title and match, then details and the group action.
+        const float mw = text_w(grp.match_label, t::type::label) + 2 * t::space::s3;
+        const float title_w = std::min(text_w(grp.title, t::type::title) + 1, gw - mw - t::space::s3);
+        text(dc, grp.title, t::type::title, gx, gy, title_w, t::color::text);
+        const RectF pill{gx + title_w + t::space::s3, gy, mw, 22};
+        fill_round(g_, dc, pill, t::radius::pill, t::color::accent_soft);
+        text(dc, grp.match_label, {12.5f, 500, 0.1f, true}, pill.x + t::space::s3, pill.y + 3, mw, t::color::accent);
+        float right = gx + gw;
+        if (grp.removable > 0) {
+            const std::wstring lbl = std::format(L"Recycle {} other{}", grp.removable, grp.removable == 1 ? L"" : L"s");
+            right -= button_width(lbl, false);
+            button(dc, right, gy + 24, lbl, sid::DupRecycleGroup, static_cast<int64_t>(gi), kGhost, !d.busy);
+        }
+        text(dc, grp.right_label, t::type::meta, gx, gy + 31, right - gx - t::space::s2, t::color::text_muted);
+
+        for (int i = 0; i < n; ++i) {
+            const RectF card{gx + static_cast<float>(i % b.span) * (cw + gap),
+                             gy + head_h + static_cast<float>(i / b.span) * (card_h + gap), cw, card_h};
+            if (card.bottom() < t::size::nav_h || card.y > h_) continue;
+            draw_dup_card(dc, card, thumb_h, d.item(static_cast<int>(gi), i), pack_item(static_cast<int>(gi), i));
+        }
+    }
+    return y;
+}
+
+void SectionsView::draw_dup_toolbar(ID2D1DeviceContext* dc, float natural_y) {
+    const auto& d = dupes_;
+    const RectF c = content_rect(w_);
+    const float y = std::max(natural_y, t::size::nav_h);
+    const RectF bar{0, y, w_, kDupBarH};
+    dc->FillRectangle(bar.d2d(), g_.brush(t::color::bg));
+    if (y > natural_y)
+        dc->FillRectangle(D2D1::RectF(0, bar.bottom() - 1, w_, bar.bottom()), g_.brush(t::color::line));
+    hits_.push_back({bar, sid::None, 0, false});  // clicks here never reach the cards below
+    const float by = y + (kDupBarH - t::size::button_h) / 2;
+    const float ty = y + (kDupBarH - t::type::body.size * t::type::line_height) / 2;
+    if (d.busy) {
+        const float bw = button_width(L"Stop", false);
+        button(dc, c.right() - bw, by, L"Stop", sid::DupStop, 0, kSecondary);
+        const float pw = c.w - bw - t::space::s4;
+        text(dc, std::format(L"Moving {} of {} to the Recycle Bin \u00B7 {}", d.moving_done + 1, d.moving_total, d.moving_name),
+             t::type::body, c.x, ty - 5, pw, t::color::text);
+        const RectF track{c.x, bar.bottom() - 11, pw, 4};
+        fill_round(g_, dc, track, 2, t::color::line_strong);
+        const float f = d.moving_total > 0 ? static_cast<float>(d.moving_done) / static_cast<float>(d.moving_total) : 0.0f;
+        if (f > 0) fill_round(g_, dc, {track.x, track.y, track.w * f, track.h}, 2, t::color::accent);
+        return;
+    }
+    const float sw = button(dc, c.x, by, d.all_selected ? L"Deselect all" : L"Select all", sid::DupSelectAll, 0,
+                            kSecondary, true, d.all_selected ? Icon::Close : Icon::Check);
+    float right = c.right();
+    if (d.selected > 0) {
+        const std::wstring lbl = std::format(L"Delete selected ({})", d.selected);
+        right -= button_width(lbl, false);
+        button(dc, right, by, lbl, sid::DupDeleteSelected, 0, kDangerSolid);
+    }
+    text(dc,
+         d.selected > 0 ? std::wstring_view(d.selected_text)
+                        : std::wstring_view(L"Click a card to select it. Select all leaves the best copy of each group."),
+         t::type::body, c.x + sw + t::space::s4, ty, right - c.x - sw - 2 * t::space::s4,
+         d.selected > 0 ? t::color::text : t::color::text_muted);
+}
+
+void SectionsView::draw_dup_card(ID2D1DeviceContext* dc, const RectF& card, float thumb_h, const DupItemVm& it,
+                                 int64_t tag) {
+    const auto& d = dupes_;
+    const bool can_select = !it.removed && !d.busy;
+    const bool over = hover_tag_ == tag && !hover_nav_;
+    fill_round(g_, dc, card, t::radius::md, t::color::surface);
+    if (it.selected) fill_round(g_, dc, card, t::radius::md, t::color::accent_soft);
+    const bool strong = it.selected || (it.best && !it.removed);
+    stroke_round(g_, dc, card, t::radius::md,
+                 strong                                      ? t::color::accent
+                 : over && hover_id_ == sid::DupSelect ? t::color::line_strong
+                                                             : t::color::line,
+                 it.selected ? 2.0f : it.best ? 1.5f : 1.0f);
+    if (can_select) hits_.push_back({card, sid::DupSelect, tag, true});  // the buttons below come on top
+
+    const float px = card.x + t::space::s3, pw = card.w - 2 * t::space::s3;
+    const RectF th{px, card.y + t::space::s3, pw, thumb_h};
+    fill_round(g_, dc, th, t::radius::sm, t::color::surface_raised);
+    if (it.thumb_key && images_.contains(it.thumb_key)) {
+        dc->PushAxisAlignedClip(th.d2d(), D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
+        image_cover(dc, it.thumb_key, th, false);
+        dc->PopAxisAlignedClip();
+    } else {
+        missing_thumbs_.push_back(tag);
+        draw_icon(g_, dc, d.tab == 0 ? Icon::Play : Icon::Image, th.x + th.w / 2 - 12, th.y + th.h / 2 - 12, 24,
+                  t::color::text_faint);
+    }
+    if (!it.badge.empty()) {
+        const float bw = text_w(it.badge, t::type::label) + 2 * t::space::s2;
+        const RectF b{th.x + t::space::s2, th.y + t::space::s2, bw, 22};
+        fill_round(g_, dc, b, t::radius::sm, it.best ? t::color::accent : t::color::overlay_scrim);
+        text(dc, it.badge, t::type::label, b.x + t::space::s2, b.y + 3, bw, it.best ? t::color::accent_on : t::color::text);
+    }
+    if (!it.removed) {
+        const float k = t::size::checkbox;
+        const RectF box{th.right() - t::space::s2 - k, th.y + t::space::s2, k, k};
+        fill_round(g_, dc, box, t::radius::sm, it.selected ? t::color::accent : t::color::overlay_scrim);
+        if (it.selected) draw_icon(g_, dc, Icon::Check, box.x + 3, box.y + 3, k - 6, t::color::accent_on);
+        else stroke_round(g_, dc, box, t::radius::sm, t::color::text, 1.5f);
+        // Open the file in the player.
+        const float r = t::size::hit / 2;
+        const RectF play{th.right() - t::space::s2 - 2 * r, th.bottom() - t::space::s2 - 2 * r, 2 * r, 2 * r};
+        const bool hot = over && hover_id_ == sid::DupPlay;
+        dc->FillEllipse(D2D1::Ellipse({play.x + r, play.y + r}, r, r),
+                        g_.brush(hot ? t::color::accent : t::color::overlay_scrim));
+        draw_icon(g_, dc, d.tab == 0 ? Icon::Play : Icon::ZoomIn, play.x + r - 8, play.y + r - 8, 16,
+                  hot ? t::color::accent_on : t::color::text);
+        hits_.push_back({play, sid::DupPlay, tag, true});
+    }
+    float ty = th.bottom() + 10;
+    text(dc, it.name, t::type::body_strong, px, ty, pw, t::color::text);
+    ty += 22;
+    text(dc, it.meta, t::type::meta, px, ty, pw, t::color::text_muted);
+    ty += 22;
+    text(dc, it.path, t::type::caption, px, ty, pw, t::color::text_faint, 2);
+    // Footer.
+    const float fy = card.bottom() - t::space::s3 - t::size::button_h;
+    dc->FillRectangle(D2D1::RectF(px, fy - 10, px + pw, fy - 9), g_.brush(t::color::line));
+    button(dc, px, fy, L"Open folder", sid::DupOpenFolder, tag, kSecondary, true, Icon::Folder);
+    const float right_x = px + button_width(L"Open folder", true) + t::space::s2;
+    const float avail = px + pw - right_x;
+    if (it.removed || it.failed) {
+        text(dc, it.status, t::type::label, right_x, fy + 7, avail, it.failed ? t::color::danger : t::color::text_muted, 1,
+             DWRITE_TEXT_ALIGNMENT_TRAILING);
+    } else if (it.best) {
+        text(dc, it.note, t::type::label, right_x, fy + 7, avail, t::color::accent, 1, DWRITE_TEXT_ALIGNMENT_TRAILING);
+    } else {
+        const std::wstring_view lbl = avail > button_width(L"Move to Recycle Bin", false)
+                                          ? std::wstring_view(L"Move to Recycle Bin")
+                                          : std::wstring_view(L"Recycle");
+        const float bw = button_width(lbl, false);
+        button(dc, px + pw - bw, fy, lbl, sid::DupRecycle, tag, kDestructive, !d.busy);
+    }
+    if (it.removed) {  // dim a moved card until the list refreshes
+        dc->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(card.x, card.y, card.right(), fy - 12), t::radius::md,
+                                                   t::radius::md),
+                                 g_.brush(t::color::removed_veil));
+    }
 }
 
 void SectionsView::draw_confirm(ID2D1DeviceContext* dc, const ConfirmVm& cf) {
@@ -884,7 +1025,7 @@ void SectionsView::draw_audio(ID2D1DeviceContext* dc) {
 // ----- input -------------------------------------------------------------------------------------
 
 const SectionsView::Hit* SectionsView::hit_at(float x, float y) const {
-    if (nav_enabled_ && (on_page() || nav_shown_player_))
+    if (on_page() || (nav_enabled_ && nav_shown_player_))
         for (const auto& h : nav_hits_)
             if (h.r.contains(x, y)) return &h;
     if (!on_page() || y < t::size::nav_h) return nullptr;
@@ -910,6 +1051,8 @@ void SectionsView::redraw_hover_target() {
 }
 
 SectionEvent SectionsView::pointer_move(float x, float y) {
+    x /= zoom_;  // window DIPs to page units
+    y /= zoom_;
     if (region_drag_) {
         rx1_ = std::clamp(x, ocr_img_rect_.x, ocr_img_rect_.right());
         ry1_ = std::clamp(y, ocr_img_rect_.y, ocr_img_rect_.bottom());
@@ -939,6 +1082,8 @@ SectionEvent SectionsView::pointer_move(float x, float y) {
 }
 
 SectionEvent SectionsView::pointer_down(float x, float y) {
+    x /= zoom_;  // window DIPs to page units
+    y /= zoom_;
     const Hit* h = hit_at(x, y);
     press_id_ = sid::None;
     if (!h || !h->enabled) return {};
@@ -964,6 +1109,8 @@ SectionEvent SectionsView::pointer_down(float x, float y) {
 }
 
 SectionEvent SectionsView::pointer_up(float x, float y) {
+    x /= zoom_;  // window DIPs to page units
+    y /= zoom_;
     if (region_drag_) {
         region_drag_ = false;
         const RectF r{std::min(rx0_, rx1_), std::min(ry0_, ry1_), std::abs(rx1_ - rx0_), std::abs(ry1_ - ry0_)};
@@ -989,7 +1136,7 @@ SectionEvent SectionsView::pointer_up(float x, float y) {
     press_id_ = sid::None;
     if (!h || !h->enabled || h->id != pressed || h->tag != press_tag_) return {};
     SectionEvent ev{SectionEvent::Kind::Click, h->id, h->tag};
-    ev.rect = h->r;
+    ev.rect = {h->r.x * zoom_, h->r.y * zoom_, h->r.w * zoom_, h->r.h * zoom_};
     return ev;
 }
 

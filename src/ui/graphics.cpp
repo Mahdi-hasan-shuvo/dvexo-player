@@ -172,7 +172,9 @@ void Graphics::reorder() {
 
 void Graphics::draw_app_icon(ID2D1DeviceContext* dc, float x, float y, float size) {
     // Pick the stored size at or above what is needed, so it is only ever scaled down.
-    const int need = static_cast<int>(std::ceil(size * scale()));
+    D2D1_MATRIX_3X2_F m;
+    dc->GetTransform(&m);  // pages are drawn zoomed
+    const int need = static_cast<int>(std::ceil(size * scale() * m._11));
     int px = 256;
     for (int s : {128, 64, 48, 40, 32, 24, 20, 16})
         if (s >= need) px = s;

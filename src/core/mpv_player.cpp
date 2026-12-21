@@ -221,6 +221,8 @@ uint32_t MpvPlayer::handle_event(const mpv_event& e) {
     const auto& p = *static_cast<const mpv_event_property*>(e.data);
     const bool has = p.data != nullptr && p.format != MPV_FORMAT_NONE;
     auto dbl = [&] { return has && p.format == MPV_FORMAT_DOUBLE ? *static_cast<double*>(p.data) : 0.0; };
+    // Lists arrive with the event: reading them back would block the UI while mpv starts its video output.
+    auto node = [&] { return has && p.format == MPV_FORMAT_NODE ? *static_cast<mpv_node*>(p.data) : mpv_node{}; };
     auto flag = [&] { return has && p.format == MPV_FORMAT_FLAG && *static_cast<int*>(p.data) != 0; };
     auto i64 = [&] { return has && p.format == MPV_FORMAT_INT64 ? *static_cast<int64_t*>(p.data) : 0; };
 
@@ -246,8 +248,8 @@ uint32_t MpvPlayer::handle_event(const mpv_event& e) {
     case kTitle:
         state_.title = has && p.format == MPV_FORMAT_STRING ? *static_cast<char**>(p.data) : "";
         return kChangedFile;
-    case kTrackList: refresh_tracks(); return kChangedTracks | kChangedFile;
-    case kChapterList: refresh_chapters(); return kChangedChapters;
+    case kTrackList: set_tracks(node()); return kChangedTracks | kChangedFile;
+    case kChapterList: set_chapters(node()); return kChangedChapters;
     case kChapter: state_.chapter = static_cast<int>(i64()); return kChangedChapters;
     case kSubDelay: state_.sub_delay = dbl(); return kChangedSubDelay;
     case kAudioDelay: state_.audio_delay = dbl(); return kChangedSubDelay;
@@ -264,11 +266,9 @@ uint32_t MpvPlayer::handle_event(const mpv_event& e) {
     return kChangedNone;
 }
 
-void MpvPlayer::refresh_tracks() {
+void MpvPlayer::set_tracks(const mpv_node& root) {
     state_.tracks.clear();
     state_.has_video = false;
-    mpv_node root{};
-    if (mpv_get_property(mpv_, "track-list", MPV_FORMAT_NODE, &root) < 0) return;
     if (root.format == MPV_FORMAT_NODE_ARRAY) {
         for (int i = 0; i < root.u.list->num; ++i) {
             Track t;
@@ -293,13 +293,10 @@ void MpvPlayer::refresh_tracks() {
             state_.tracks.push_back(std::move(t));
         }
     }
-    mpv_free_node_contents(&root);
 }
 
-void MpvPlayer::refresh_chapters() {
+void MpvPlayer::set_chapters(const mpv_node& root) {
     state_.chapters.clear();
-    mpv_node root{};
-    if (mpv_get_property(mpv_, "chapter-list", MPV_FORMAT_NODE, &root) < 0) return;
     if (root.format == MPV_FORMAT_NODE_ARRAY) {
         for (int i = 0; i < root.u.list->num; ++i) {
             Chapter c;
@@ -310,7 +307,6 @@ void MpvPlayer::refresh_chapters() {
             state_.chapters.push_back(std::move(c));
         }
     }
-    mpv_free_node_contents(&root);
 }
 
 void MpvPlayer::command(std::initializer_list<const char*> args) {

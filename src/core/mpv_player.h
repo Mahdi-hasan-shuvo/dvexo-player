@@ -15,6 +15,7 @@
 
 struct mpv_handle;
 struct mpv_event;
+struct mpv_node;
 
 namespace dvexo::core {
 
@@ -148,8 +149,8 @@ public:
 
 private:
     uint32_t handle_event(const mpv_event& e);
-    void refresh_tracks();
-    void refresh_chapters();
+    void set_tracks(const mpv_node& root);
+    void set_chapters(const mpv_node& root);
 
     mpv_handle* mpv_ = nullptr;
     PlaybackState state_;

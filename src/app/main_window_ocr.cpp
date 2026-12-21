@@ -86,6 +86,7 @@ bool MainWindow::launch_ocr(std::shared_ptr<const core::RawFrame> frame, std::op
     ocr_thread_ = std::thread([frame, region, for_page, hwnd = hwnd_] {
         auto* out = new OcrOutcome;
         out->for_page = for_page;
+        try {
         ocr::OcrService svc;
         ocr::OcrRequest req;
         req.region = region;
@@ -104,6 +105,9 @@ bool MainWindow::launch_ocr(std::shared_ptr<const core::RawFrame> frame, std::op
             if (out->lines.empty()) out->error = region ? L"No text found in the selection." : L"No text found.";
         } else {
             out->error = failure.install_steps.empty() ? widen(res.error()) : failure.install_steps;
+        }
+        } catch (const std::exception& e) {
+            out->error = L"Text capture failed: " + widen(e.what());
         }
         if (!PostMessageW(hwnd, WM_APP_OCR_DONE, 0, reinterpret_cast<LPARAM>(out))) delete out;
     });

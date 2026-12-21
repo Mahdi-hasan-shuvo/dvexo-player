@@ -10,6 +10,7 @@
 #include "ui/icons.h"
 
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <memory>
 #include <optional>
@@ -34,6 +35,7 @@ struct DupItemVm {
     int64_t thumb_key = 0; // image cache key, 0 = none
     bool best = false;
     bool removed = false;
+    bool selected = false;
     bool failed = false;   // last action on this item failed (status holds the reason)
 };
 
@@ -41,7 +43,6 @@ struct DupGroupVm {
     std::wstring title;       // "Group 1 · Same video, different quality"
     std::wstring match_label; // "Exact · 100%" / "96% similar"
     std::wstring right_label; // "Duration 00:18:42" / "2 copies · 295 MB"
-    std::vector<DupItemVm> items;
     int removable = 0;        // items that are neither best nor already removed
 };
 
@@ -61,10 +62,19 @@ struct DupesVm {
     std::wstring phase;         // "Hashing files"
     std::wstring progress_text; // "120 / 1,420 files"
     std::wstring current;       // current file
-    std::vector<DupGroupVm> groups;  // already filtered to the tab
+    // Groups of this tab. Thousands are possible, so texts are made only for what is on screen.
+    std::vector<int> group_sizes;                    // copies per group
+    std::function<DupGroupVm(int)> group;            // header of a group
+    std::function<DupItemVm(int group, int)> item;   // one card
     std::wstring error;
     bool cancelled = false;     // the last scan was stopped early: results are partial
-    bool busy = false;          // a file action is running
+    bool busy = false;          // files are being moved to the Recycle Bin
+    int selected = 0;           // selected files in this tab
+    bool all_selected = false;
+    std::wstring selected_text;             // "3 selected (1.2 GB)"
+    int moving_done = 0, moving_total = 0;  // while busy
+    std::wstring moving_name;
+    std::vector<std::wstring> failures;     // path and reason, from the last clean-up
     std::optional<ConfirmVm> confirm;
 };
 
@@ -120,7 +130,7 @@ enum : int {
     None = 0,
     Nav,  // tag = Section
     DupTabVideos, DupTabImages, DupScan, DupCancelScan, DupOpenFolder, DupRecycle, DupRecycleGroup,
-    DupConfirm, DupConfirmCancel, DupPlay,
+    DupConfirm, DupConfirmCancel, DupPlay, DupSelect, DupSelectAll, DupDeleteSelected, DupStop, DupDismissFailures,
     OcrCapture, OcrOpenImage, OcrCopy, OcrCopyLine, OcrWhole, OcrLine,
     AudPlay, AudPrev, AudNext, AudMute, AudShuffle, AudRepeat, AudMini, AudOpen, AudQueue, AudSpeed,
     AudSeek, AudVolume, OcrImage,
@@ -159,7 +169,7 @@ public:
     void set_nav_enabled(bool on);  // off in fullscreen / mini player
     [[nodiscard]] float nav_left() const { return nav_enabled_ ? nav_x_ : 0.0f; }  // left edge of the pill
 
-    void set_dupes(const DupesVm& vm);
+    void set_dupes(DupesVm vm);
     void set_ocr(const OcrVm& vm);
     void set_audio(const AudioVm& vm);
     void set_settings(const SettingsVm& vm);
@@ -169,6 +179,10 @@ public:
     void set_image(int64_t key, const uint8_t* bgra, int w, int h, int stride);
     [[nodiscard]] bool has_image(int64_t key) const { return images_.contains(key); }
     void clear_images(int64_t from_key, int64_t to_key);  // [from, to)
+    // Drops the least recently drawn images with key >= from_key, down to `keep`; never one on screen.
+    void trim_images(int64_t from_key, size_t keep);
+    // Cards on screen (pack_item tags) whose thumbnail is not loaded.
+    [[nodiscard]] const std::vector<int64_t>& missing_thumbs() const { return missing_thumbs_; }
 
     // Input in window DIPs. hit_test: true when the point belongs to the nav or a page.
     [[nodiscard]] bool hit_test(float x, float y) const;
@@ -192,6 +206,9 @@ private:
     void draw_nav();
     void draw_page();
     void draw_dupes(ID2D1DeviceContext* dc);
+    float draw_dup_groups(ID2D1DeviceContext* dc, const RectF& c, float y);  // returns the y below them
+    void draw_dup_card(ID2D1DeviceContext* dc, const RectF& card, float thumb_h, const DupItemVm& it, int64_t tag);
+    void draw_dup_toolbar(ID2D1DeviceContext* dc, float natural_y);  // stays under the nav while scrolling
     void draw_ocr(ID2D1DeviceContext* dc);
     void draw_audio(ID2D1DeviceContext* dc);
     void draw_settings(ID2D1DeviceContext* dc);  // settings_page.cpp
@@ -211,13 +228,16 @@ private:
     [[nodiscard]] float text_w(std::wstring_view s, const tokens::type::Style& st) const;
 
     [[nodiscard]] const Hit* hit_at(float x, float y) const;
-    [[nodiscard]] RectF content_rect() const;  // page column under the nav
+    [[nodiscard]] RectF content_rect(float max_w = tokens::size::page_max_w) const;  // page column under the nav
+    void apply_zoom();  // zoom_, w_ and h_ from the window size and section
     void redraw_hover_target();
 
     Graphics& g_;
     std::unique_ptr<Layer> nav_;
     std::unique_ptr<Layer> page_;  // created on first page visit
-    float w_ = 0, h_ = 0;
+    float win_w_ = 0, win_h_ = 0;  // window DIPs
+    float zoom_ = 1;               // pages grow with the window; the player section stays at 1
+    float w_ = 0, h_ = 0;          // window size in page units (window DIPs / zoom_)
     Section section_ = Section::Player;
     bool nav_shown_player_ = true;
     bool nav_enabled_ = true;
@@ -247,7 +267,13 @@ private:
     float rx0_ = 0, ry0_ = 0, rx1_ = 0, ry1_ = 0;
     RectF ocr_img_rect_;
 
-    std::map<int64_t, wil::com_ptr<ID2D1Bitmap1>> images_;
+    struct CachedImage {
+        wil::com_ptr<ID2D1Bitmap1> bitmap;
+        uint64_t drawn = 0;  // draw_serial_ of the last draw that showed it
+    };
+    std::map<int64_t, CachedImage> images_;
+    uint64_t draw_serial_ = 0;
+    std::vector<int64_t> missing_thumbs_;
 };
 
 }  // namespace dvexo::ui

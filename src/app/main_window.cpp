@@ -203,6 +203,7 @@ void MainWindow::on_size() {
     if (overlay_) overlay_->resize(dip(rc.right), dip(rc.bottom));
     if (sections_) sections_->resize(dip(rc.right), dip(rc.bottom));
     if (overlay_ && sections_) overlay_->set_title_limit(sections_->nav_left());
+    dupes_request_thumbs();
     if (image_view_) {
         image_view_->resize(dip(rc.right), dip(rc.bottom));
         if (image_mode_) after_image_view_change();
@@ -521,6 +522,7 @@ void MainWindow::on_wheel(float x, float y, float delta) {
     if (overlay_ && overlay_->menu_wheel(delta)) return;
     if (on_page()) {
         sections_->wheel(x, y, delta);
+        dupes_request_thumbs();
         return;
     }
     poke_chrome();
@@ -584,7 +586,6 @@ void MainWindow::on_ui_event(const ui::UiEvent& ev) {
 
 void MainWindow::set_fullscreen(bool on) {
     if (on == fullscreen_) return;
-    if (on && on_page()) switch_section(ui::Section::Player);
     if (mini_) set_mini_player(false);
     fullscreen_ = on;
     if (on) {
@@ -603,7 +604,7 @@ void MainWindow::set_fullscreen(bool on) {
         SetWindowPos(hwnd_, nullptr, 0, 0, 0, 0,
                      SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_FRAMECHANGED | SWP_NOOWNERZORDER);
     }
-    if (sections_) sections_->set_nav_enabled(!fullscreen_ && !mini_);
+    if (sections_) sections_->set_nav_enabled(on_page() || (!fullscreen_ && !mini_));  // pages keep it in full screen
     push_model();
 }
 
@@ -652,7 +653,31 @@ LRESULT CALLBACK MainWindow::wnd_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
     } else {
         self = reinterpret_cast<MainWindow*>(GetWindowLongPtrW(h, GWLP_USERDATA));
     }
-    return self ? self->handle(msg, wp, lp) : DefWindowProcW(h, msg, wp, lp);
+    if (!self) return DefWindowProcW(h, msg, wp, lp);
+    // Everything the UI thread does starts here, so this is where an unexpected error is contained.
+    const int64_t t0 = now_ms();
+    try {
+        const LRESULT r = self->handle(msg, wp, lp);
+        // Evidence for a freeze report: which message blocked the window, and for how long.
+        if (const int64_t ms = now_ms() - t0; ms > 100 && msg != WM_CLOSE && msg != WM_DESTROY)
+            log::warn("slow message 0x{:04X} ({}): {} ms", msg, wp, ms);
+        return r;
+    } catch (const std::exception& e) {
+        self->report_error(e.what());
+    } catch (...) {
+        self->report_error("unknown exception");
+    }
+    return 0;
+}
+
+void MainWindow::report_error(const char* what) noexcept {
+    try {
+        log::error("unexpected error: {}", what);
+        if (now_ms() - last_error_ms_ < 3000) return;  // one message, not a stream of them
+        last_error_ms_ = now_ms();
+        osd(L"Something went wrong", L"DVEXO is still running. Details are in the log.");
+    } catch (...) {  // nothing more can be done, e.g. out of memory
+    }
 }
 
 LRESULT MainWindow::handle(UINT msg, WPARAM wp, LPARAM lp) {
