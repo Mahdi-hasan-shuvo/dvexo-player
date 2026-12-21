@@ -17,3 +17,9 @@ Cache (`media_cache.h`): SQLite in WAL mode at `paths::cache_dir()/media_cache.d
 Actions (`actions.h`): `recycle_files()` uses `IFileOperation` with `FOF_ALLOWUNDO | FOFX_RECYCLEONDELETE`. Any item the shell would delete permanently (network share, Recycle Bin disabled, file too big for the bin) is aborted in `PreDeleteItem`. `move_files()` never overwrites. Both act only on the exact paths passed in, report a result per file (locked, read-only, missing), and append to `cache_dir()/logs/dupes_actions.log` (UTF-8, tab-separated).
 
 Control: `ScanControl` (cancel, pause, resume) and `ProgressFn` (phase, files, bytes, current file), throttled to about 10 calls per second.
+
+## Safety rules
+
+- The Recycle Bin and System Volume Information are never scanned, so a deleted file can never be "the copy that is kept".
+- Every file in a similar group matches the suggested best copy directly. Chains (A like B, B like C) are split.
+- Cancelling or pausing takes effect between frames, and a cancelled file is not marked as unreadable.

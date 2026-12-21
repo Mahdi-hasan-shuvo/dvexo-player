@@ -46,6 +46,15 @@ std::string win32_message(DWORD code) {
     }
 }
 
+// Deleted files and restore points are not the user's files. A copy in the Recycle Bin must above all
+// never count as "the copy that is kept": it is gone as soon as the bin is emptied.
+bool is_system_store(std::wstring_view name) {
+    const auto is = [name](std::wstring_view s) {
+        return CompareStringOrdinal(name.data(), static_cast<int>(name.size()), s.data(), static_cast<int>(s.size()), TRUE) == CSTR_EQUAL;
+    };
+    return is(L"$RECYCLE.BIN") || is(L"RECYCLER") || is(L"System Volume Information");
+}
+
 class Walker {
 public:
     Walker(const ScanOptions& o, ScanControl* c, const ProgressFn& p) : opts_(o), control_(c), progress_(p) {
@@ -60,6 +69,7 @@ public:
             return;
         }
         if (excluded_.contains(normalize_dir_key(dir))) return;
+        if (is_system_store(dir.filename().wstring())) return;
         // Visit each directory once even if it is reachable via two roots.
         if (!visited_.insert(normalize_dir_key(dir)).second) return;
 
@@ -80,7 +90,7 @@ public:
             const bool is_reparse = (fd.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0;
             if (is_dir) {
                 // Junctions/symlinked folders can create loops or escape the chosen root.
-                if (recurse && !is_reparse) subdirs.push_back(dir / std::wstring(name));
+                if (recurse && !is_reparse && !is_system_store(name)) subdirs.push_back(dir / std::wstring(name));
                 continue;
             }
             // File symlinks would make "duplicates" of the same bytes; skip them. Cloud placeholders

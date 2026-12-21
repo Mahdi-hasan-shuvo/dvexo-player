@@ -178,3 +178,40 @@ TEST_CASE("finder: cancel in the middle of a file does not mark it as broken") {
     CHECK(again.skipped.empty());
     CHECK(again.stats.decoded == 1);
 }
+
+TEST_CASE("finder: everything in a similar group matches the copy that is kept") {
+    // a - b - c is a chain: a and c are 16 bits apart, over the threshold of 10.
+    test::TempDir tmp;
+    static const std::map<std::wstring, std::pair<int, int>> pics = {
+        {L"a.jpg", {8, 4000}}, {L"b.jpg", {16, 1000}}, {L"c.jpg", {24, 800}}};
+    struct Chain : IFrameSource {
+        Result<MediaInfo> probe(const std::filesystem::path& f) override {
+            const int w = pics.at(f.filename().wstring()).second;
+            return MediaInfo{0.0, w, w, 0};
+        }
+        // 9x8 cells give 8x8 bits: a cell darker than its left neighbour flips one bit.
+        Result<BgraImage> frame_at_fraction(const std::filesystem::path& f, double) override {
+            BgraImage img;
+            img.width = 9;
+            img.height = 8;
+            img.stride = 36;
+            const int flips = pics.at(f.filename().wstring()).first;
+            for (int y = 0; y < 8; ++y) {
+                int v = 100;
+                for (int x = 0; x < 9; ++x) {
+                    if (x > 0) v += (y * 8 + x - 1) < flips ? -10 : 10;
+                    for (int k = 0; k < 4; ++k) img.pixels.push_back(static_cast<uint8_t>(k == 3 ? 255 : v));
+                }
+            }
+            return img;
+        }
+    };
+    uint32_t seed = 1;
+    for (const auto& [name, _] : pics) test::write_file(tmp.path() / name, test::random_bytes(4096, seed++));
+    FinderOptions o;
+    o.scan.roots = {tmp.path()};
+    auto res = find_duplicates(o, nullptr, [] { return std::make_unique<Chain>(); });
+    REQUIRE(res.groups.size() == 1);
+    CHECK(names(res.groups[0]) == std::set<std::wstring>{L"a.jpg", L"b.jpg"}); // c only looks like b
+    CHECK(res.groups[0].items[static_cast<size_t>(res.groups[0].best_index)].file.path.filename() == L"a.jpg");
+}

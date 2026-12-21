@@ -349,22 +349,36 @@ FinderResult find_duplicates(const FinderOptions& options, MediaCache* cache,
         res.groups.push_back(std::move(dg));
     }
 
+    // Pairs chain: A looks like B and B like C, while A and C are different pictures. Everything offered for
+    // deletion must match the copy that stays, so a chain is split around its best copies.
     auto add_similar = [&](const std::vector<SimilarPair>& pairs, MatchKind kind) {
-        for (const auto& comp : group_pairs(pairs)) {
-            DuplicateGroup dg;
-            dg.match = kind;
-            for (uint32_t id : comp)
-                dg.items.push_back(make_item(id, pdata[id].info));
-            double sum = 0;
-            int n = 0;
-            for (const auto& p : pairs)
-                if (std::binary_search(comp.begin(), comp.end(), p.a)) {
-                    sum += p.distance;
-                    ++n;
+        std::map<std::pair<uint32_t, uint32_t>, double> dist;
+        for (const auto& p : pairs) dist[std::minmax(p.a, p.b)] = p.distance;
+        for (auto rest : group_pairs(pairs)) {
+            while (rest.size() > 1) {
+                std::vector<GroupItem> items;
+                for (uint32_t id : rest) items.push_back(make_item(id, pdata[id].info));
+                const uint32_t best = rest[static_cast<size_t>(suggest_best(items))];
+                DuplicateGroup dg;
+                dg.match = kind;
+                double sum = 0;
+                std::vector<uint32_t> others;
+                for (size_t k = 0; k < rest.size(); ++k) {
+                    const auto it = dist.find(std::minmax(rest[k], best));
+                    if (rest[k] != best && it == dist.end()) {
+                        others.push_back(rest[k]);
+                        continue;
+                    }
+                    if (rest[k] == best) dg.best_index = static_cast<decltype(dg.best_index)>(dg.items.size());
+                    else sum += it->second;
+                    dg.items.push_back(std::move(items[k]));
                 }
-            dg.distance = n ? sum / n : 0.0;
-            dg.best_index = suggest_best(dg.items);
-            res.groups.push_back(std::move(dg));
+                if (dg.items.size() > 1) {
+                    dg.distance = sum / static_cast<double>(dg.items.size() - 1);
+                    res.groups.push_back(std::move(dg));
+                }
+                rest = std::move(others);
+            }
         }
     };
 

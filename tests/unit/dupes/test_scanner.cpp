@@ -89,3 +89,15 @@ TEST_CASE("scan control: pause blocks checkpoint until resume") {
     t.join();
     CHECK(passed.load());
 }
+
+TEST_CASE("scanner: the Recycle Bin is never scanned") {
+    test::TempDir tmp;
+    std::filesystem::create_directories(tmp.path() / L"$Recycle.Bin" / L"S-1-5-21");
+    test::write_file(tmp.path() / L"$Recycle.Bin" / L"S-1-5-21" / L"$RABC.jpg", "abc");
+    test::write_file(tmp.path() / L"a.jpg", "abc");
+    ScanOptions o;
+    o.roots = {tmp.path()};
+    CHECK(names(enumerate_files(o)) == std::set<std::wstring>{L"a.jpg"});
+    o.roots = {tmp.path() / L"$Recycle.Bin"}; // not even when chosen directly
+    CHECK(enumerate_files(o).files.empty());
+}
