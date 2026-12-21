@@ -4,7 +4,10 @@
 //   main_window.cpp          window, messages, input
 //   main_window_actions.cpp  Action execution, menus
 //   main_window_media.cpp    opening files, playlist, resume, settings persistence
+//   main_window_image.cpp    image viewer          main_window_preview.cpp   seek-bar previews
+//   main_window_sections.cpp section pages         main_window_settings.cpp  settings page
 #include "core/media_store.h"
+#include "imageview/wic_decoder.h"
 #include "core/mpv_player.h"
 #include "core/playlist.h"
 #include "core/settings.h"
@@ -15,12 +18,14 @@
 #include "ui/graphics.h"
 #include "ocr/ocr_types.h"
 #include "ui/overlay.h"
+#include "ui/image_view.h"
 #include "ui/sections.h"
 
 #include <atomic>
 #include <condition_variable>
 #include <deque>
 #include <functional>
+#include <list>
 #include <map>
 #include <mutex>
 #include <thread>
@@ -96,6 +101,7 @@ private:
     void poke_chrome();  // pointer activity: show chrome, restart idle timer
     void update_timers();
     void push_model();
+    void show_model(const ui::ViewModel& vm);
     void set_fullscreen(bool on);
     void set_always_on_top(bool on);
     void set_mini_player(bool on);
@@ -153,6 +159,7 @@ private:
     void push_dupes();
     void ocr_page_capture();
     void ocr_page_open_image();
+    void ocr_page_load(const std::filesystem::path& file);
     void ocr_page_run();
     void on_page_ocr_done(const std::wstring& language, const std::vector<std::wstring>& lines,
                           const std::vector<ui::RectF>& boxes, const std::wstring& error);
@@ -160,6 +167,43 @@ private:
     void refresh_audio_meta();
     void push_audio_page();
     void sync_nav_chrome(bool shown);
+
+    // main_window_image.cpp: the image viewer.
+    static bool is_image_file(const std::filesystem::path& p);
+    static bool is_av_file(const std::filesystem::path& p);
+    void open_image(const std::filesystem::path& file);
+    void show_image_view();
+    void request_image_pixels(uint64_t gen, bool full);
+    void on_viewer_image(LPARAM lp);
+    void on_image_animation_tick();
+    void show_image_error(const std::filesystem::path& file);
+    void leave_image_mode();
+    void after_image_view_change();
+    void step_image(int dir);
+    bool execute_image_action(core::Action a);
+    bool on_image_key(WPARAM vk, bool ctrl);
+    bool on_image_mouse(UINT msg, float x, float y);
+    void fill_image_model(ui::ViewModel& vm) const;
+    void show_image_info();
+
+    // main_window_preview.cpp: frames shown while hovering the seek bar.
+    static constexpr int kSeekPreviewKind = 4;  // ReqKind::SeekPreview in main_window_sections.cpp
+    void preview_hover(double seconds);
+    void preview_end();  // pointer left the seek bar
+    void preview_reset();
+    void preview_pump();
+    void on_preview_file(const std::filesystem::path& file);
+    void on_preview_image(LPARAM lp);
+
+    // main_window_settings.cpp
+    void settings_opened();
+    void push_settings();
+    void on_settings_event(const ui::SectionEvent& ev);
+    void run_settings_button(int id);
+    void on_settings_char(wchar_t c);
+    void on_cache_size(uint64_t bytes);
+
+    static double ms_since_start();  // since process creation
 
     // main_window_media.cpp
     void play_index(size_t index);
@@ -214,6 +258,39 @@ private:
     std::vector<std::pair<int, int>> pending_recycle_;
     int64_t next_thumb_key_ = 1ll << 32;
 
+    // Image viewer.
+    std::unique_ptr<ui::ImageView> image_view_;
+    std::unique_ptr<imageview::AnimationDecoder> anim_;
+    bool image_mode_ = false;
+    std::filesystem::path image_path_;
+    int image_w_ = 0, image_h_ = 0;
+    std::atomic<uint64_t> image_gen_{0};  // read by the decode task to skip stale work
+    bool image_full_requested_ = false;
+    bool image_fallback_ = false;  // mpv is trying a picture Windows could not decode
+    bool image_drag_ = false;
+    float drag_x_ = 0, drag_y_ = 0;
+
+    // Seek previews.
+    struct PreviewFrame {
+        int64_t slot;
+        int w, h;
+        std::vector<uint8_t> bgra;
+    };
+    std::list<PreviewFrame> preview_cache_;  // most recent first
+    std::filesystem::path preview_path_;
+    double preview_step_ = 1;
+    int64_t preview_slot_ = -1, preview_sent_slot_ = -1, preview_shown_slot_ = -100;
+    uint64_t preview_gen_ = 0, preview_sent_gen_ = 0;
+    bool preview_busy_ = false;
+
+    // Settings page.
+    std::wstring settings_query_;
+    int settings_confirm_ = 0;   // row waiting for a second click
+    int64_t cache_bytes_ = -1;   // -1: being measured
+
+    std::vector<double> bookmarks_;  // of the current file, for the seek bar
+    void refresh_bookmarks();
+
     // Text capture page.
     std::shared_ptr<const core::RawFrame> ocr_page_frame_;
     ui::OcrVm ocr_vm_;
@@ -244,7 +321,9 @@ private:
     std::atomic<bool> mpv_wakeup_pending_{false};
     bool engine_started_ = false;
     bool volume_seen_ = false;  // mpv has reported the volume at least once
-    bool gfx_deferred_ = false;
+    bool gfx_deferred_ = false;  // graphics start after the first video frame
+    bool startup_done_ = false;  // WM_APP_START_ENGINE handled; earlier opens are queued
+    LPARAM pending_viewer_image_ = 0;  // decoded before the graphics were ready
     std::vector<std::filesystem::path> pending_open_;
 
     bool fullscreen_ = false;

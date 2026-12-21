@@ -30,6 +30,7 @@ constexpr NavItem kNav[] = {
 constexpr float kNavIcon = 16, kNavItemPad = 12, kNavGap = 6;
 
 void fill_round(Graphics& g, ID2D1DeviceContext* dc, const RectF& r, float radius, const t::Rgba& c) {
+    radius = std::min(radius, std::min(r.w, r.h) / 2);  // pill = half the height, not an ellipse
     dc->FillRoundedRectangle(D2D1::RoundedRect(r.d2d(), radius, radius), g.brush(c));
 }
 void stroke_round(Graphics& g, ID2D1DeviceContext* dc, const RectF& r, float radius, const t::Rgba& c,
@@ -281,22 +282,23 @@ void SectionsView::draw_nav() {
     if (w_ <= 0) return;
     nav_hits_.clear();
     const bool page = on_page();
-    float item_w[kSectionCount];
+    float item_w[kNavCount];
     float pill_w = t::space::s1;
-    for (int i = 0; i < kSectionCount; ++i) {
+    for (int i = 0; i < kNavCount; ++i) {
         item_w[i] = text_w(kNav[i].label, t::type::label) + 2 * kNavItemPad + kNavIcon + kNavGap;
         pill_w += item_w[i] + t::space::s1;
     }
     const bool compact = pill_w > w_ - 2 * t::space::s4;  // very narrow: icons only
     if (compact) {
         pill_w = t::space::s1;
-        for (int i = 0; i < kSectionCount; ++i) {
+        for (int i = 0; i < kNavCount; ++i) {
             item_w[i] = kNavIcon + 2 * kNavItemPad;
             pill_w += item_w[i] + t::space::s1;
         }
     }
     const float ph = t::size::nav_pill_h;
     const RectF pill{std::round((w_ - pill_w) / 2), (t::size::nav_h - ph) / 2, pill_w, ph};
+    nav_x_ = pill.x;
     nav_->draw([&](ID2D1DeviceContext* dc) {
         if (page) {
             dc->FillRectangle(D2D1::RectF(0, 0, w_, t::size::nav_h), g_.brush(t::color::bg));
@@ -309,7 +311,7 @@ void SectionsView::draw_nav() {
         fill_round(g_, dc, pill, t::radius::md, page ? t::color::surface : t::color::overlay_scrim);
         stroke_round(g_, dc, pill, t::radius::md, t::color::line);
         float x = pill.x + t::space::s1;
-        for (int i = 0; i < kSectionCount; ++i) {
+        for (int i = 0; i < kNavCount; ++i) {
             const RectF r{x, pill.y + t::space::s1, item_w[i], ph - 2 * t::space::s1};
             const bool sel = kNav[i].section == section_;
             const bool hover = hover_nav_ && hover_tag_ == static_cast<int64_t>(kNav[i].section);
@@ -323,6 +325,17 @@ void SectionsView::draw_nav() {
                      r.y + (r.h - t::type::label.size * t::type::line_height) / 2, item_w[i], c);
             nav_hits_.push_back({r, sid::Nav, static_cast<int64_t>(kNav[i].section), true});
             x += item_w[i] + t::space::s1;
+        }
+        // Pages only: settings button at the right end of the strip.
+        const RectF cog{w_ - t::size::side_pad - t::size::hit, (t::size::nav_h - t::size::hit) / 2, t::size::hit,
+                         t::size::hit};
+        if (page && pill.right() + t::space::s2 < cog.x) {
+            constexpr auto tag = static_cast<int64_t>(Section::Settings);
+            const bool sel = section_ == Section::Settings, hover = hover_nav_ && hover_tag_ == tag;
+            if (hover) fill_round(g_, dc, cog, t::radius::sm, t::color::surface_raised);
+            draw_icon(g_, dc, Icon::Sliders, cog.x + 6, cog.y + 6, t::size::icon,
+                      sel ? t::color::accent : hover ? t::color::text : t::color::text_muted);
+            nav_hits_.push_back({cog, sid::Nav, tag, true});
         }
     });
 }
@@ -338,6 +351,7 @@ void SectionsView::draw_page() {
         case Section::Duplicates: draw_dupes(dc); break;
         case Section::Ocr: draw_ocr(dc); break;
         case Section::Audio: draw_audio(dc); break;
+        case Section::Settings: draw_settings(dc); break;
         case Section::Player: break;
         }
     });
@@ -468,11 +482,11 @@ void SectionsView::draw_dupes(ID2D1DeviceContext* dc) {
     }
     case DupesVm::State::Results: {
         if (d.groups.empty()) {
-            y = empty_block(*this, g_, dc, mid, y + t::space::s6, Icon::Check);
-            text(dc, d.tab == 0 ? L"No duplicate videos found" : L"No duplicate images found", t::type::title, c.x, y,
+            y = empty_block(*this, g_, dc, mid, y + t::space::s6, d.cancelled ? Icon::Duplicate : Icon::Check);
+            text(dc, d.cancelled ? L"Scan cancelled" : d.tab == 0 ? L"No duplicate videos found" : L"No duplicate images found", t::type::title, c.x, y,
                  c.w, t::color::text, 1, DWRITE_TEXT_ALIGNMENT_CENTER);
             y += 28;
-            text(dc, L"Switch tabs, or scan other folders.", t::type::body, c.x, y, c.w, t::color::text_muted, 1,
+            text(dc, d.cancelled ? L"Not every file was compared. Nothing was changed." : L"Switch tabs, or scan other folders.", t::type::body, c.x, y, c.w, t::color::text_muted, 1,
                  DWRITE_TEXT_ALIGNMENT_CENTER);
             y += 40;
             break;
@@ -584,7 +598,7 @@ void SectionsView::draw_dupes(ID2D1DeviceContext* dc) {
         break;
     }
     }
-    content_h_ = y + scroll - top + t::space::s6;
+    content_h_ = y - top + t::space::s6;  // y and top both include the scroll offset
     const float max_scroll = std::max(0.0f, content_h_ - (h_ - t::size::nav_h) + t::space::s5);
     if (scroll > max_scroll) scroll = max_scroll;
 
@@ -859,7 +873,7 @@ void SectionsView::draw_audio(ID2D1DeviceContext* dc) {
             y += 38;
         }
     }
-    content_h_ = y + scroll - top + t::space::s6;
+    content_h_ = y - top + t::space::s6;  // y and top both include the scroll offset
     const float max_scroll = std::max(0.0f, content_h_ - (h_ - t::size::nav_h) + t::space::s5);
     if (scroll > max_scroll) scroll = max_scroll;
 }

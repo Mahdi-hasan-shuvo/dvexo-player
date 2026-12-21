@@ -21,17 +21,10 @@ constexpr UINT WM_APP_START_ENGINE = WM_APP + 2;
 constexpr UINT WM_APP_GFX_READY = WM_APP + 3;
 constexpr UINT WM_APP_OCR_DONE = WM_APP + 4;
 constexpr UINT WM_APP_WORKER_EVENT = WM_APP + 6, WM_APP_IMAGE_READY = WM_APP + 7, WM_APP_WORKER_SENT = WM_APP + 8,
-               WM_APP_OCR_LANGS = WM_APP + 9;
+               WM_APP_OCR_LANGS = WM_APP + 9, WM_APP_VIEWER_IMAGE = WM_APP + 10, WM_APP_PREVIEW_IMAGE = WM_APP + 11,
+               WM_APP_CACHE_SIZE = WM_APP + 12;
 constexpr UINT_PTR kTimerUi = 1, kTimerIdle = 2, kTimerOsd = 3, kTimerResume = 4, kTimerPerfExit = 5;
 constexpr const wchar_t* kVideoClass = L"DvexoVideoHost";
-
-double ms_since_process_start() {
-    FILETIME create, exit_t, kernel, user, now;
-    GetProcessTimes(GetCurrentProcess(), &create, &exit_t, &kernel, &user);
-    GetSystemTimePreciseAsFileTime(&now);
-    auto to64 = [](FILETIME f) { return (static_cast<uint64_t>(f.dwHighDateTime) << 32) | f.dwLowDateTime; };
-    return static_cast<double>(to64(now) - to64(create)) / 10000.0;
-}
 
 bool reduce_motion() {
     BOOL anim = TRUE;
@@ -41,7 +34,7 @@ bool reduce_motion() {
 
 } // namespace
 
-MainWindow::MainWindow(LaunchOptions options) : launch_(std::move(options)) { t_main_ = ms_since_process_start(); }
+MainWindow::MainWindow(LaunchOptions options) : launch_(std::move(options)) { t_main_ = ms_since_start(); }
 
 MainWindow::~MainWindow() {
     thumbs_.reset();
@@ -53,6 +46,8 @@ MainWindow::~MainWindow() {
     if (clip_thread_.joinable()) clip_thread_.join();
     save_resume();
     player_.destroy();
+    leave_image_mode();
+    image_view_.reset();
     sections_.reset();
     overlay_.reset();
     gfx_.reset();
@@ -107,7 +102,7 @@ bool MainWindow::create(int show_cmd) {
     if (settings_.window.maximized && show_cmd == SW_SHOWNORMAL) show_cmd = SW_SHOWMAXIMIZED;
     ShowWindow(hwnd_, show_cmd);
     UpdateWindow(hwnd_);
-    t_window_shown_ = ms_since_process_start();
+    t_window_shown_ = ms_since_start();
     log::info("window shown at {:.1f} ms", t_window_shown_);
 
     // Defer the playback engine until the first frame of UI is on screen.
@@ -142,16 +137,17 @@ void MainWindow::on_graphics_ready(bool ok) {
         return;
     }
     gfx_ = std::move(gfx_pending_);
-    t_gfx_ready_ = ms_since_process_start();
+    t_gfx_ready_ = ms_since_start();
     overlay_ = std::make_unique<ui::Overlay>(*gfx_);
     overlay_->set_reduce_motion(reduce_motion());
     sections_ = std::make_unique<ui::SectionsView>(*gfx_);
     sections_->set_reduce_motion(reduce_motion());
-    tasks_ = std::make_unique<TaskQueue>();
+    if (!tasks_) tasks_ = std::make_unique<TaskQueue>();
     thumbs_ = std::make_unique<TaskQueue>();
     on_size();
     push_model();
     update_timers();
+    if (image_mode_) show_image_view();
     init_shell_integration();
     if (pending_osd_) {
         auto [t, c] = std::move(*pending_osd_);
@@ -191,16 +187,11 @@ void MainWindow::start_engine() {
                     MB_ICONERROR);
         return;
     }
+    if (!settings_.sub_auto_load) player_.set_string("sub-auto", "no");
     player_.set_string("sub-font-size", std::to_string(settings_.sub_size).c_str());
     if (settings_.remember_speed) player_.set_speed(settings_.speed);
-    t_engine_ready_ = ms_since_process_start();
+    t_engine_ready_ = ms_since_start();
     log::info("engine ready at {:.1f} ms", t_engine_ready_);
-
-    auto files = std::move(pending_open_);
-    pending_open_.clear();
-    if (files.empty()) files = launch_.files;
-    if (!files.empty()) open_files(files);
-    else if (launch_.perf_exit) SetTimer(hwnd_, kTimerPerfExit, 3000, nullptr);  // idle memory after 3 s
 }
 
 void MainWindow::on_size() {
@@ -209,6 +200,11 @@ void MainWindow::on_size() {
     if (video_) MoveWindow(video_, 0, 0, rc.right, rc.bottom, TRUE);
     if (overlay_) overlay_->resize(dip(rc.right), dip(rc.bottom));
     if (sections_) sections_->resize(dip(rc.right), dip(rc.bottom));
+    if (overlay_ && sections_) overlay_->set_title_limit(sections_->nav_left());
+    if (image_view_) {
+        image_view_->resize(dip(rc.right), dip(rc.bottom));
+        if (image_mode_) after_image_view_change();
+    }
 }
 
 void MainWindow::on_mpv_events() {
@@ -228,7 +224,7 @@ void MainWindow::on_mpv_events() {
             init_graphics();
         }
         if (t_first_frame_ == 0) {
-            t_first_frame_ = ms_since_process_start();
+            t_first_frame_ = ms_since_start();
             log::info("first frame at {:.1f} ms (open called at {:.1f})", t_first_frame_, t_open_called_);
             if (launch_.perf_full) perf_on_first_frame();
             else if (!launch_.perf_report.empty()) SetTimer(hwnd_, kTimerPerfExit, launch_.perf_exit ? 1500 : 10, nullptr);
@@ -238,6 +234,16 @@ void MainWindow::on_mpv_events() {
     if (on_page() && (ch & (core::kChangedFile | core::kChangedFirstFrame))) {
         if (sections_->section() == ui::Section::Audio) refresh_audio_meta();
         if (sections_->section() == ui::Section::Ocr) push_ocr_page();
+    }
+    // mpv "plays" an undecodable picture as a black screen: no video size means nothing was decoded.
+    if (image_fallback_ && (ch & core::kChangedFirstFrame) && player_.get_string("video-params/w").empty()) {
+        const auto* cur = playlist_.current();
+        if (cur) show_image_error(*cur);
+        player_.stop();
+    }
+    if ((ch & core::kChangedEnded) && gfx_deferred_) {  // the first file failed: still show the UI
+        gfx_deferred_ = false;
+        init_graphics();
     }
     if (ch & core::kChangedEnded) on_playback_ended();
     update_shell_integration(ch);
@@ -251,6 +257,11 @@ void MainWindow::push_model() {
     if (!overlay_) return;
     const auto& s = player_.state();
     ui::ViewModel vm;
+    if (image_mode_) {
+        fill_image_model(vm);
+        show_model(vm);
+        return;
+    }
     vm.has_media = s.loaded || (!s.idle && !s.path.empty());
     vm.title = widen(s.title.empty() ? narrow(s.path.filename().wstring()) : s.title);
     vm.time = s.time_pos;
@@ -262,7 +273,7 @@ void MainWindow::push_model() {
     vm.speed = s.speed;
     vm.fullscreen = fullscreen_;
     vm.always_on_top = settings_.always_on_top;
-    vm.is_image = s.is_image;
+    vm.is_image = false;  // picture controls belong to the image viewer; mpv only shows formats Windows can't
     vm.is_audio_only = s.loaded && !s.has_video;
     vm.show_remaining = settings_.show_remaining_time;
     int audio = 0;
@@ -277,6 +288,12 @@ void MainWindow::push_model() {
     vm.mark_in = mark_in_;
     vm.mark_out = mark_out_;
     for (const auto& c : s.chapters) vm.chapter_marks.push_back(c.time);
+    vm.bookmark_marks = bookmarks_;
+    show_model(vm);
+}
+
+void MainWindow::show_model(const ui::ViewModel& vm) {
+    if (sections_) overlay_->set_title_limit(sections_->nav_left());
     overlay_->set_model(vm);
     push_audio_page();
 
@@ -288,7 +305,7 @@ void MainWindow::push_model() {
 
 void MainWindow::update_timers() {
     const auto& s = player_.state();
-    const bool playing = s.loaded && !s.paused;
+    const bool playing = s.loaded && !s.paused && !image_mode_;
     // Time readout refresh only while the chrome is visible and media is playing.
     const bool audio_page = sections_ && sections_->section() == ui::Section::Audio;
     if (playing && overlay_ && ((overlay_->chrome_visible() && !on_page()) || audio_page))
@@ -296,8 +313,8 @@ void MainWindow::update_timers() {
     else KillTimer(hwnd_, kTimerUi);
     if (playing) SetTimer(hwnd_, kTimerResume, 15000, nullptr);
     else KillTimer(hwnd_, kTimerResume);
-    // Paused: keep the chrome up. Playing: hide after idle.
-    if (playing) SetTimer(hwnd_, kTimerIdle, ui::tokens::motion::idle_hide_ms, nullptr);
+    // Paused: keep the chrome up. Playing (or a picture in fullscreen): hide after idle.
+    if (playing || (image_mode_ && fullscreen_)) SetTimer(hwnd_, kTimerIdle, ui::tokens::motion::idle_hide_ms, nullptr);
     else {
         KillTimer(hwnd_, kTimerIdle);
         if (overlay_) overlay_->show_chrome(true);
@@ -331,7 +348,8 @@ void MainWindow::on_timer(UINT_PTR id) {
         const bool over_chrome = overlay_ && (overlay_->hit_chrome(dip(pt.x), dip(pt.y)) ||
                                               (sections_ && sections_->hit_test(dip(pt.x), dip(pt.y))));
         if (on_page()) break;  // pages keep the cursor; the player chrome is underneath anyway
-        if (s.loaded && !s.paused && !over_chrome && !overlay_->menu_open() && !overlay_->is_dragging()) {
+        const bool may_hide = image_mode_ ? fullscreen_ : s.loaded && !s.paused;
+        if (may_hide && !over_chrome && !overlay_->menu_open() && !overlay_->is_dragging()) {
             overlay_->show_chrome(false);
             sync_nav_chrome(false);
             KillTimer(hwnd_, kTimerUi);
@@ -341,7 +359,7 @@ void MainWindow::on_timer(UINT_PTR id) {
                 cursor_hidden_ = true;
                 ShowCursor(FALSE);
             }
-        } else if (s.loaded && !s.paused) {
+        } else if (may_hide) {
             SetTimer(hwnd_, kTimerIdle, ui::tokens::motion::idle_hide_ms, nullptr);
         }
         break;
@@ -350,6 +368,7 @@ void MainWindow::on_timer(UINT_PTR id) {
         if (!overlay_ || !overlay_->tick(now_ms())) KillTimer(hwnd_, kTimerOsd);
         break;
     case kTimerResume: save_resume(); break;
+    case 7 /*kTimerAnim*/: on_image_animation_tick(); break;
     case 6 /*kTimerPerfStep*/:
         KillTimer(hwnd_, 6);
         perf_step();
@@ -406,7 +425,7 @@ void MainWindow::on_key(WPARAM vk, bool down) {
         switch_section(static_cast<ui::Section>(vk - '1'));
         return;
     }
-    if (on_page_key(vk, c.ctrl)) return;
+    if (on_page_key(vk, c.ctrl) || on_image_key(vk, c.ctrl || c.alt)) return;
     const core::Action a = shortcuts_.lookup(c);
     if (a != core::Action::None) execute(a);
     else if (vk == VK_HOME && player_.state().loaded) player_.seek_absolute(0, false);  // "start over"
@@ -429,6 +448,7 @@ void MainWindow::on_mouse_move(float x, float y) {
         last_mouse_ = p;
         poke_chrome();
     }
+    if (on_image_mouse(WM_MOUSEMOVE, x, y)) return;  // panning a picture
     if (sections_) sections_->pointer_move(x, y);  // nav hover
     if (overlay_) on_ui_event(overlay_->pointer_move(x, y));
 }
@@ -468,6 +488,9 @@ void MainWindow::on_mouse_button(UINT msg, float x, float y) {
         return;
     }
     poke_chrome();
+    if (msg == WM_LBUTTONDBLCLK && (overlay_->hit_chrome(x, y) || overlay_->menu_open()))
+        msg = WM_LBUTTONDOWN;  // fast clicks on a button are separate clicks
+    if (on_image_mouse(msg, x, y)) return;
     switch (msg) {
     case WM_LBUTTONDOWN:
         SetCapture(hwnd_);
@@ -478,7 +501,7 @@ void MainWindow::on_mouse_button(UINT msg, float x, float y) {
         on_ui_event(overlay_->pointer_up(x, y));
         break;
     case WM_LBUTTONDBLCLK: {
-        if (overlay_->hit_chrome(x, y) || !player_.state().loaded) break;
+        if (!player_.state().loaded) break;
         RECT rc;
         GetClientRect(hwnd_, &rc);
         const float w = dip(rc.right);
@@ -493,12 +516,18 @@ void MainWindow::on_mouse_button(UINT msg, float x, float y) {
 }
 
 void MainWindow::on_wheel(float x, float y, float delta) {
+    if (overlay_ && overlay_->menu_wheel(delta)) return;
     if (on_page()) {
-        if (!(overlay_ && overlay_->menu_open())) sections_->wheel(x, y, delta);
+        sections_->wheel(x, y, delta);
         return;
     }
     poke_chrome();
     if (!overlay_) return;
+    if (image_mode_) {
+        if (image_view_) image_view_->zoom_step(delta > 0 ? 1 : -1, x, y);
+        after_image_view_change();
+        return;
+    }
     auto ev = overlay_->wheel_over_volume(x, y, delta);
     if (ev.kind != ui::UiEvent::Kind::None) {
         on_ui_event(ev);
@@ -521,15 +550,21 @@ void MainWindow::on_ui_event(const ui::UiEvent& ev) {
         case ui::ButtonId::Fullscreen: execute(core::Action::Fullscreen); break;
         case ui::ButtonId::Pin: execute(core::Action::AlwaysOnTop); break;
         case ui::ButtonId::Capture: execute(core::Action::CaptureText); break;
+        case ui::ButtonId::Info: execute(core::Action::MediaInfo); break;
+        case ui::ButtonId::ZoomIn: on_image_key(VK_OEM_PLUS, false); break;
+        case ui::ButtonId::ZoomOut: on_image_key(VK_OEM_MINUS, false); break;
+        case ui::ButtonId::Fit: on_image_key('0', false); break;
+        case ui::ButtonId::Rotate: on_image_key('R', false); break;
         default: open_menu_for(ev.button, ev.anchor); break;
         }
         break;
     case K::SeekTo:
         // Fast keyframe seeks while dragging, one exact seek on release.
         player_.seek_absolute(ev.value, ev.final);
+        if (!ev.final) preview_hover(ev.value);
         break;
-    case K::SeekPreview:
-    case K::SeekPreviewEnd: break;  // thumbnails come from the worker (seek preview cache)
+    case K::SeekPreview: preview_hover(ev.value); break;
+    case K::SeekPreviewEnd: preview_end(); break;
     case K::Volume:
         if (player_.state().mute) player_.set_mute(false);
         player_.set_volume(ev.value);
@@ -630,10 +665,20 @@ LRESULT MainWindow::handle(UINT msg, WPARAM wp, LPARAM lp) {
     case WM_APP_START_ENGINE: {
         // With a file to play, let mpv have the GPU driver to itself until the first frame is up;
         // the overlay is prepared right after (it is hidden during playback start anyway).
-        const bool defer_gfx = !launch_.files.empty();  // measured: ~40 ms faster first frame
-        if (!defer_gfx) init_graphics();
-        else gfx_deferred_ = true;
-        start_engine();
+        // (measured: ~40 ms faster first frame). A picture needs the graphics, not the engine.
+        startup_done_ = true;
+        const auto files = pending_open_.empty() ? launch_.files : pending_open_;
+        pending_open_.clear();
+        const bool image = !files.empty() && is_image_file(files.front());
+        gfx_deferred_ = !files.empty() && !image;
+        if (!gfx_deferred_) init_graphics();
+        if (!image) start_engine();
+        if (gfx_deferred_ && !player_.valid()) {
+            gfx_deferred_ = false;
+            init_graphics();
+        }
+        if (!files.empty()) open_files(files);
+        else if (launch_.perf_exit) SetTimer(hwnd_, kTimerPerfExit, 3000, nullptr);  // idle memory after 3 s
         return 0;
     }
     case WM_APP_GFX_READY: on_graphics_ready(wp != 0); return 0;
@@ -643,6 +688,12 @@ LRESULT MainWindow::handle(UINT msg, WPARAM wp, LPARAM lp) {
     case WM_APP_WORKER_SENT: on_worker_sent(lp); return 0;
     case WM_APP_IMAGE_READY: on_image_ready(lp); return 0;
     case WM_APP_OCR_LANGS: on_ocr_langs(lp); return 0;
+    case WM_APP_VIEWER_IMAGE: on_viewer_image(lp); return 0;
+    case WM_APP_PREVIEW_IMAGE: on_preview_image(lp); return 0;
+    case WM_APP_CACHE_SIZE: on_cache_size(wp); return 0;
+    case WM_CHAR:
+        if (sections_ && sections_->section() == ui::Section::Settings) on_settings_char(static_cast<wchar_t>(wp));
+        return 0;
     case WM_APP + 50:  // automation hook (tests/integration): wParam = core::Action
         if (wp > 0 && wp < static_cast<WPARAM>(core::Action::kCount)) execute(static_cast<core::Action>(wp));
         return 0;
@@ -676,6 +727,9 @@ LRESULT MainWindow::handle(UINT msg, WPARAM wp, LPARAM lp) {
         }
         break;
     case WM_MOUSEMOVE: on_mouse_move(mx, my); return 0;
+    case WM_CAPTURECHANGED:
+        if (reinterpret_cast<HWND>(lp) != hwnd_) image_drag_ = false;  // e.g. Alt+Tab while panning
+        return 0;
     case WM_MOUSELEAVE:
         mouse_tracking_ = false;
         if (overlay_) overlay_->pointer_leave();

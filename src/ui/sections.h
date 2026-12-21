@@ -18,8 +18,9 @@
 
 namespace dvexo::ui {
 
-enum class Section : uint8_t { Player, Duplicates, Ocr, Audio };
-inline constexpr int kSectionCount = 4;
+enum class Section : uint8_t { Player, Duplicates, Ocr, Audio, Settings };
+inline constexpr int kSectionCount = 5;
+inline constexpr int kNavCount = 4;  // Settings is not in the pill: settings icon on pages, More menu, Ctrl+,
 
 // ----- view models ------------------------------------------------------------------------
 
@@ -62,6 +63,7 @@ struct DupesVm {
     std::wstring current;       // current file
     std::vector<DupGroupVm> groups;  // already filtered to the tab
     std::wstring error;
+    bool cancelled = false;     // the last scan was stopped early: results are partial
     bool busy = false;          // a file action is running
     std::optional<ConfirmVm> confirm;
 };
@@ -95,6 +97,22 @@ struct AudioVm {
     int current = -1;
 };
 
+struct SettingRow {
+    enum class Type { Header, Toggle, Stepper, Choice, Button, Info } type = Type::Info;
+    int id = 0;
+    std::wstring label, desc;
+    std::wstring value;  // Stepper / Info: shown value; Button: its label
+    bool on = false;     // Toggle state; Button: destructive style
+    std::vector<std::wstring> options;  // Choice
+    int selected = 0;
+    bool enabled = true, can_down = true, can_up = true;
+};
+
+struct SettingsVm {
+    std::wstring query;
+    std::vector<SettingRow> rows;  // already filtered by the query
+};
+
 // ----- events -----------------------------------------------------------------------------
 
 namespace sid {
@@ -106,6 +124,7 @@ enum : int {
     OcrCapture, OcrOpenImage, OcrCopy, OcrCopyLine, OcrWhole, OcrLine,
     AudPlay, AudPrev, AudNext, AudMute, AudShuffle, AudRepeat, AudMini, AudOpen, AudQueue, AudSpeed,
     AudSeek, AudVolume, OcrImage,
+    SetToggle, SetStepDown, SetStepUp, SetChoice, SetButton, SetSearchClear,  // tag = row id (Choice: packed)
 };
 }  // namespace sid
 
@@ -138,10 +157,12 @@ public:
     // Player section: the nav follows the player chrome (auto-hides with it).
     void show_nav_in_player(bool show);
     void set_nav_enabled(bool on);  // off in fullscreen / mini player
+    [[nodiscard]] float nav_left() const { return nav_enabled_ ? nav_x_ : 0.0f; }  // left edge of the pill
 
     void set_dupes(const DupesVm& vm);
     void set_ocr(const OcrVm& vm);
     void set_audio(const AudioVm& vm);
+    void set_settings(const SettingsVm& vm);
     [[nodiscard]] const DupesVm& dupes() const { return dupes_; }
 
     // Image cache (premultiplied BGRA).
@@ -173,6 +194,7 @@ private:
     void draw_dupes(ID2D1DeviceContext* dc);
     void draw_ocr(ID2D1DeviceContext* dc);
     void draw_audio(ID2D1DeviceContext* dc);
+    void draw_settings(ID2D1DeviceContext* dc);  // settings_page.cpp
     void draw_confirm(ID2D1DeviceContext* dc, const ConfirmVm& c);
 
     // Widgets (record hits as they draw). Coordinates are window DIPs.
@@ -199,11 +221,13 @@ private:
     Section section_ = Section::Player;
     bool nav_shown_player_ = true;
     bool nav_enabled_ = true;
+    float nav_x_ = 0;
     bool reduce_motion_ = false;
 
     DupesVm dupes_;
     OcrVm ocr_;
     AudioVm audio_;
+    SettingsVm settings_;
 
     std::vector<Hit> nav_hits_;
     std::vector<Hit> hits_;  // page hits from the last draw

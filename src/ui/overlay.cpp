@@ -106,12 +106,26 @@ void Overlay::layout() {
         buttons_.push_back({id, {x, row_y, t::size::hit, t::size::hit}});
         x += step;
     };
-    add_left(ButtonId::PlayPause);
-    if (vm_.has_playlist && !compact_) {
-        add_left(ButtonId::Prev);
-        add_left(ButtonId::Next);
+    if (vm_.is_image) {
+        if (vm_.has_playlist) {
+            add_left(ButtonId::Prev);
+            add_left(ButtonId::Next);
+        }
+        if (!compact_) {
+            add_left(ButtonId::ZoomOut);
+            add_left(ButtonId::ZoomIn);
+            add_left(ButtonId::Fit);
+            add_left(ButtonId::Rotate);
+        }
+        image_text_x_ = x;
+    } else {
+        add_left(ButtonId::PlayPause);
+        if (vm_.has_playlist && !compact_) {
+            add_left(ButtonId::Prev);
+            add_left(ButtonId::Next);
+        }
+        add_left(ButtonId::Mute);  // volume slider follows (see volume_rect)
     }
-    add_left(ButtonId::Mute);  // volume slider follows (see volume_rect)
 
     float rx = w_ - t::size::side_pad - t::size::hit;
     auto add_right = [&](ButtonId id) {
@@ -120,7 +134,10 @@ void Overlay::layout() {
     };
     add_right(ButtonId::Fullscreen);
     add_right(ButtonId::More);
-    if (!compact_) {
+    if (vm_.is_image && !compact_) {
+        add_right(ButtonId::Info);
+        add_right(ButtonId::Capture);
+    } else if (!compact_) {
         add_right(ButtonId::Playlist);
         if (vm_.has_multiple_audio) add_right(ButtonId::Audio);
         if (vm_.has_subs) add_right(ButtonId::Subtitles);
@@ -138,7 +155,7 @@ void Overlay::layout() {
 }
 
 void Overlay::set_model(const ViewModel& vm) {
-    const bool layout_changed = vm.has_playlist != vm_.has_playlist || vm.has_subs != vm_.has_subs ||
+    const bool layout_changed = vm.is_image != vm_.is_image || vm.has_playlist != vm_.has_playlist || vm.has_subs != vm_.has_subs ||
                                 vm.has_multiple_audio != vm_.has_multiple_audio;
     const bool top_changed = vm.title != vm_.title || vm.always_on_top != vm_.always_on_top ||
                              vm.has_media != vm_.has_media;
@@ -150,6 +167,7 @@ void Overlay::set_model(const ViewModel& vm) {
         vm.speed != vm_.speed || vm.fullscreen != vm_.fullscreen || vm.has_media != vm_.has_media ||
         vm.ab_a != vm_.ab_a || vm.ab_b != vm_.ab_b || vm.chapter_marks != vm_.chapter_marks ||
         vm.bookmark_marks != vm_.bookmark_marks || vm.mark_in != vm_.mark_in || vm.mark_out != vm_.mark_out ||
+        vm.image_info != vm_.image_info || vm.image_fit != vm_.image_fit ||
         std::abs(vm.cache_end - vm_.cache_end) > 1.0 || vm.show_remaining != vm_.show_remaining ||
         (drag_ == Drag::Seek);
     vm_ = vm;
@@ -157,6 +175,13 @@ void Overlay::set_model(const ViewModel& vm) {
     if (empty_changed) draw_empty();
     if (top_changed) draw_top();
     if (bottom_changed) draw_bottom();
+    g_.commit();
+}
+
+void Overlay::set_title_limit(float right_edge) {
+    if (right_edge == title_limit_) return;
+    title_limit_ = right_edge;
+    draw_top();
     g_.commit();
 }
 
@@ -254,6 +279,11 @@ Icon Overlay::icon_for(ButtonId id) const {
     case ButtonId::Pin: return Icon::Pin;
     case ButtonId::Open: return Icon::Folder;
     case ButtonId::Capture: return Icon::TextScan;
+    case ButtonId::ZoomIn: return Icon::ZoomIn;
+    case ButtonId::ZoomOut: return Icon::ZoomOut;
+    case ButtonId::Fit: return Icon::Fit;
+    case ButtonId::Rotate: return Icon::Rotate;
+    case ButtonId::Info: return Icon::Info;
     default: return Icon::More;
     }
 }
@@ -264,7 +294,8 @@ void Overlay::draw_top() {
     top_->draw([&](ID2D1DeviceContext* dc) {
         const RectF r{0, 0, w_, t::size::top_layer_h};
         vertical_scrim(g_, dc, r, false);
-        const float max_w = std::max(0.0f, w_ - 2 * t::size::side_pad - t::size::hit - t::space::s4);
+        const float right = title_limit_ > 0 ? title_limit_ - t::space::s4 : w_ - t::size::side_pad - t::size::hit - t::space::s4;
+        const float max_w = std::max(0.0f, right - t::size::side_pad);
         draw_text(g_, dc, vm_.title, t::type::title, t::size::side_pad, 16, max_w, t::color::text);
         for (const auto& b : buttons_) {
             if (!b.top) continue;
@@ -284,8 +315,42 @@ void Overlay::draw_bottom() {
     bottom_->draw([&](ID2D1DeviceContext* dc) {
         vertical_scrim(g_, dc, {0, 0, lb.w, lb.h}, true);
 
-        // Seek bar (local coordinates).
-        RectF sr = seek_rect();
+        if (!vm_.is_image) draw_seek_bar(dc);
+
+        // Buttons.
+        for (const auto& b : buttons_) {
+            if (b.top) continue;
+            const bool hot = hover_ == b.id;
+            if (hot) fill_round(g_, dc, b.rect, t::radius::md, t::color::line);
+            if (b.id == ButtonId::Speed) {
+                const bool non_default = std::abs(vm_.speed - 1.0) > 1e-3;
+                draw_text(g_, dc, format_speed(vm_.speed), t::type::time, b.rect.x, b.rect.y + 7, b.rect.w,
+                          non_default ? t::color::accent : hot ? t::color::text : t::color::text_muted,
+                          DWRITE_TEXT_ALIGNMENT_CENTER);
+                continue;
+            }
+            const float pad = (b.rect.w - t::size::icon) / 2;
+            const bool primary = b.id == ButtonId::PlayPause;
+            const bool active = b.id == ButtonId::Fit && vm_.image_fit;
+            draw_icon(g_, dc, icon_for(b.id), b.rect.x + pad, b.rect.y + pad, t::size::icon,
+                      active ? t::color::accent : primary || hot ? t::color::text : t::color::text_muted);
+        }
+        if (vm_.is_image) {
+            const float y = lb.h - t::size::control_bar_h + (t::size::control_bar_h - t::size::hit) / 2 + 7;
+            const float right = compact_ ? 2.0f : 4.0f;  // buttons on the right
+            const float max_w = w_ - image_text_x_ - right * (t::size::hit + t::size::button_gap) - t::size::side_pad;
+            draw_text(g_, dc, vm_.image_info, t::type::time, image_text_x_ + t::space::s1, y, std::max(0.0f, max_w),
+                      t::color::text_muted);
+            return;
+        }
+        draw_volume_and_time(dc);
+    });
+}
+
+void Overlay::draw_seek_bar(ID2D1DeviceContext* dc) {
+    const RectF lb = bottom_->bounds();
+    {
+        RectF sr = seek_rect();  // local coordinates
         sr.y -= lb.y;
         const bool grow = seek_hover_ || drag_ == Drag::Seek;
         const float th = grow ? t::size::seek_track_hover : t::size::seek_track;
@@ -322,25 +387,12 @@ void Overlay::draw_bottom() {
             const float r = t::size::seek_thumb / 2;
             dc->FillEllipse(D2D1::Ellipse({px, cy}, r, r), g_.brush(t::color::text));
         }
+    }
+}
 
-        // Buttons.
-        for (const auto& b : buttons_) {
-            if (b.top) continue;
-            const bool hot = hover_ == b.id;
-            if (hot) fill_round(g_, dc, b.rect, t::radius::md, t::color::line);
-            if (b.id == ButtonId::Speed) {
-                const bool non_default = std::abs(vm_.speed - 1.0) > 1e-3;
-                draw_text(g_, dc, format_speed(vm_.speed), t::type::time, b.rect.x, b.rect.y + 7, b.rect.w,
-                          non_default ? t::color::accent : hot ? t::color::text : t::color::text_muted,
-                          DWRITE_TEXT_ALIGNMENT_CENTER);
-                continue;
-            }
-            const float pad = (b.rect.w - t::size::icon) / 2;
-            const bool primary = b.id == ButtonId::PlayPause;
-            draw_icon(g_, dc, icon_for(b.id), b.rect.x + pad, b.rect.y + pad, t::size::icon,
-                      primary || hot ? t::color::text : t::color::text_muted);
-        }
-
+void Overlay::draw_volume_and_time(ID2D1DeviceContext* dc) {
+    const RectF lb = bottom_->bounds();
+    {
         // Volume slider next to the mute button.
         RectF vr = volume_rect();
         vr.y -= lb.y;
@@ -358,7 +410,7 @@ void Overlay::draw_bottom() {
         std::wstring time_text = format_time(shown, hours);
         if (vm_.duration > 0) time_text += L"  /  " + format_time(vm_.duration, hours);
         draw_text(g_, dc, time_text, t::type::time, vr.right() + t::space::s4, vr.y + 7, 220, t::color::text_muted);
-    });
+    }
 }
 
 void Overlay::draw_osd() {
@@ -399,11 +451,26 @@ void Overlay::open_menu(const Menu& menu, const RectF& anchor) {
     const float title_h = menu.title.empty() ? 0.0f : 32.0f;
     float h = t::space::s2 * 2 + title_h;
     for (const auto& it : menu.items) h += t::size::row_h + (it.separator_before ? 9.0f : 0.0f);
+    menu_content_h_ = h;
+    menu_scroll_ = 0;
     h = std::min(h, h_ - 2 * t::space::s4);
+    // Start with the checked item in view (long speed or playlist menus).
+    if (menu_content_h_ > h) {
+        float cy = t::space::s2 + title_h;
+        for (const auto& it : menu.items) {
+            if (it.separator_before) cy += 9.0f;
+            if (it.checked && cy + t::size::row_h > h && menu.id != 0) {
+                menu_scroll_ = std::min(menu_content_h_ - h, cy - h / 2);
+                break;
+            }
+            cy += t::size::row_h;
+        }
+    }
     const float w = std::min(menu.width > 0 ? menu.width : t::size::popover_w, w_ - 2 * t::space::s2);
     float x = std::clamp(anchor.x + anchor.w / 2 - w / 2, t::space::s2, std::max(t::space::s2, w_ - w - t::space::s2));
     float y = anchor.y - h - t::space::s2;
     if (y < t::space::s2) y = anchor.bottom() + t::space::s2;
+    y = std::clamp(y, t::space::s2, std::max(t::space::s2, h_ - h - t::space::s2));  // always fully on screen
     menu_rect_ = {x, y, w, h};
     // Layer includes room for the soft shadow.
     const float m = t::shadow::popover_blur;
@@ -424,13 +491,26 @@ void Overlay::close_menu() {
 
 int Overlay::menu_row_at(float x, float y) const {
     if (!menu_ || !menu_rect_.contains(x, y)) return -1;
-    float ry = menu_rect_.y + t::space::s2 + (menu_->title.empty() ? 0.0f : 32.0f);
+    float ry = menu_rect_.y - menu_scroll_ + t::space::s2 + (menu_->title.empty() ? 0.0f : 32.0f);
     for (size_t i = 0; i < menu_->items.size(); ++i) {
         if (menu_->items[i].separator_before) ry += 9.0f;
         if (y >= ry && y < ry + t::size::row_h) return static_cast<int>(i);
         ry += t::size::row_h;
     }
     return -1;
+}
+
+bool Overlay::menu_wheel(float delta) {
+    if (!menu_) return false;
+    const float max_scroll = std::max(0.0f, menu_content_h_ - menu_rect_.h);
+    const float ns = std::clamp(menu_scroll_ - delta / 120.0f * 72.0f, 0.0f, max_scroll);
+    if (ns != menu_scroll_) {
+        menu_scroll_ = ns;
+        menu_hover_ = -1;
+        draw_menu();
+        g_.commit();
+    }
+    return true;
 }
 
 void Overlay::draw_menu() {
@@ -447,7 +527,9 @@ void Overlay::draw_menu() {
         fill_round(g_, dc, card, t::radius::lg, t::color::surface);
         dc->DrawRoundedRectangle(D2D1::RoundedRect(card.d2d(), t::radius::lg, t::radius::lg),
                                  g_.brush(t::color::line), 1.0f);
-        float y = card.y + t::space::s2;
+        dc->PushAxisAlignedClip(D2D1::RectF(card.x, card.y + 4, card.right(), card.bottom() - 4),
+                                D2D1_ANTIALIAS_MODE_ALIASED);
+        float y = card.y + t::space::s2 - menu_scroll_;
         if (!menu_->title.empty()) {
             draw_text(g_, dc, menu_->title, t::type::caption, card.x + t::space::s4, y + 8, card.w - 32,
                       t::color::text_faint);
@@ -465,7 +547,7 @@ void Overlay::draw_menu() {
             if (it.checked)
                 draw_icon(g_, dc, Icon::Check, row.x + 8, row.y + 8, t::size::icon, t::color::accent);
             const auto& c = it.info ? t::color::text : !it.enabled ? t::color::text_faint : t::color::text;
-            const float detail_w = it.detail.empty() ? 0.0f : 80.0f;
+            const float detail_w = it.detail.empty() ? 0.0f : menu_->detail_w;
             const float lx = it.info ? row.x + 12 : row.x + 36;
             draw_text(g_, dc, it.label, it.checked ? t::type::body_strong : t::type::body, lx, row.y + 9,
                       row.right() - 8 - detail_w - lx, c);
@@ -473,6 +555,12 @@ void Overlay::draw_menu() {
                 draw_text(g_, dc, it.detail, t::type::caption, row.right() - 8 - detail_w, row.y + 10, detail_w,
                           t::color::text_faint, DWRITE_TEXT_ALIGNMENT_TRAILING);
             y += t::size::row_h;
+        }
+        dc->PopAxisAlignedClip();
+        if (menu_content_h_ > card.h) {  // slim scroll indicator
+            const float track = card.h - 16, bar = std::max(24.0f, track * card.h / menu_content_h_);
+            const float at = card.y + 8 + (track - bar) * menu_scroll_ / (menu_content_h_ - card.h);
+            fill_round(g_, dc, {card.right() - 6, at, 3, bar}, 1.5f, t::color::line_strong);
         }
     });
 }

@@ -14,7 +14,8 @@
 namespace dvexo::ui {
 
 enum class ButtonId : uint8_t {
-    None, PlayPause, Prev, Next, Mute, Speed, Subtitles, Audio, Playlist, More, Fullscreen, Pin, Open, Capture
+    None, PlayPause, Prev, Next, Mute, Speed, Subtitles, Audio, Playlist, More, Fullscreen, Pin, Open, Capture,
+    ZoomIn, ZoomOut, Fit, Rotate, Info  // image viewer
 };
 
 struct MenuItem {
@@ -32,12 +33,15 @@ struct Menu {
     std::wstring title;
     std::vector<MenuItem> items;
     float width = 0;  // 0 = tokens::size::popover_w
+    float detail_w = 80;
 };
 
 struct ViewModel {
     bool has_media = false;
     bool is_audio_only = false;
-    bool is_image = false;
+    bool is_image = false;      // image viewer: picture controls instead of the seek bar and volume
+    std::wstring image_info;    // "3 / 12 \u00B7 4000\u00D73000 \u00B7 45%"
+    bool image_fit = true;
     std::wstring title;
     double time = 0, duration = 0, cache_end = 0;
     bool paused = true;
@@ -79,6 +83,7 @@ public:
     void resize(float w, float h);  // client size in DIPs
     void set_model(const ViewModel& vm);  // redraws only what changed
     void set_reduce_motion(bool on) { reduce_motion_ = on; }
+    void set_title_limit(float right_edge);  // the title ends before this x (section navigation); 0 = none
 
     // Chrome (top + bottom bars) visibility; animated unless reduce-motion.
     void show_chrome(bool show);
@@ -90,6 +95,7 @@ public:
     void open_menu(const Menu& menu, const RectF& anchor);
     void close_menu();
     [[nodiscard]] bool menu_open() const { return menu_.has_value(); }
+    bool menu_wheel(float delta);  // scrolls a menu taller than the window; true while a menu is open
     void set_preview_image(const uint8_t* bgra, int w, int h, int stride);  // thumbnail for hover time
 
     // Region selection over `area` (the video rectangle, DIPs). Ends with RegionSelected (anchor =
@@ -121,6 +127,8 @@ private:
     void layout();
     void draw_top();
     void draw_bottom();
+    void draw_seek_bar(ID2D1DeviceContext* dc);
+    void draw_volume_and_time(ID2D1DeviceContext* dc);
     void draw_osd();
     void draw_menu();
     void draw_empty();
@@ -148,6 +156,8 @@ private:
     bool compact_ = false;  // narrow layout (mini player)
     bool reduce_motion_ = false;
     std::vector<Button> buttons_;
+    float image_text_x_ = 0;
+    float title_limit_ = 0;
     ButtonId hover_ = ButtonId::None;
     ButtonId pressed_ = ButtonId::None;
     bool seek_hover_ = false;
@@ -159,6 +169,7 @@ private:
     std::optional<Menu> menu_;
     RectF menu_rect_;
     int menu_hover_ = -1;
+    float menu_scroll_ = 0, menu_content_h_ = 0;
     wil::com_ptr<ID2D1Bitmap1> preview_bmp_;
     int preview_w_ = 0, preview_h_ = 0;
 };

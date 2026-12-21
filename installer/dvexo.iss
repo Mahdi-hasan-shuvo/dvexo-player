@@ -114,6 +114,7 @@ Source: "worker.exe"; DestDir: "{app}"; Flags: ignoreversion
 ; rely on CloseApplications to free the file.
 Source: "thumbhost.dll"; DestDir: "{app}"; Flags: ignoreversion restartreplace uninsrestartdelete
 #endif
+Source: "vulkan\*"; DestDir: "{app}\vulkan"; Flags: ignoreversion
 Source: "fonts\*"; DestDir: "{app}\fonts"; Flags: ignoreversion recursesubdirs
 Source: "licenses\*"; DestDir: "{app}\licenses"; Flags: ignoreversion recursesubdirs
 
@@ -170,6 +171,8 @@ Filename: "{app}\player.exe"; Description: "{cm:LaunchApp}"; Flags: postinstall 
 Filename: "{code:DefaultAppsUri}"; Description: "{cm:ChooseDefault}"; Flags: postinstall shellexec nowait skipifsilent unchecked runasoriginaluser; Check: AnyAssociationSelected
 
 [UninstallRun]
+; Entries that Settings > Default player wrote for the current user. Only removed if they open this copy.
+Filename: "{app}\player.exe"; Parameters: "--unregister"; Flags: runhidden waituntilterminated; RunOnceId: "UnregisterUser"
 #if HaveThumbs
 ; Only removes handler entries that point to our CLSID; restores whatever was there before.
 Filename: "{sys}\regsvr32.exe"; Parameters: "/u /s ""{app}\thumbhost.dll"""; Flags: runhidden waituntilterminated; RunOnceId: "UnregisterThumbhost"; Check: not IsAdminInstallMode

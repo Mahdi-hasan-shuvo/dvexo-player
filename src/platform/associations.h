@@ -56,6 +56,9 @@ Status register_app(const RegisterOptions& options, const RegistryTarget& target
 // empty (no values, no subkeys).
 Status unregister_app(const RegistryTarget& target = {});
 
+// Read-only: are our entries in `target`, and do they open this exe? (Another copy may own them.)
+bool is_registered(const std::filesystem::path& exe, const RegistryTarget& target = {});
+
 // Opens Settings > Default apps on DVEXO's page (Windows 11 2023-04 or later; older builds show the
 // general Default apps page). per_machine selects registeredAppMachine instead of registeredAppUser.
 bool open_default_apps_settings(bool per_machine = false);

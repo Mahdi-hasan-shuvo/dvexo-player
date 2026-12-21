@@ -98,6 +98,7 @@ inline constexpr float page_pad = 24;
 inline constexpr float card_min_w = 300;        // duplicate cards: columns = width / this
 inline constexpr float button_h = 32;
 inline constexpr float dialog_w = 440;
+inline constexpr float settings_max_w = 720;    // settings column
 }  // namespace size
 
 namespace shadow {

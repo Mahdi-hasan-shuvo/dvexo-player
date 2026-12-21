@@ -138,6 +138,16 @@ TEST_CASE("register never touches the extension default; unregister leaves only 
         CHECK_MESSAGE(expected.count(k) == 1, "leftover: " << dvexo::narrow(k));
 }
 
+TEST_CASE("is_registered recognises only entries that open this exe") {
+    Scratch s;
+    CHECK_FALSE(is_registered(kExe, s.target));
+    REQUIRE(register_app({kExe, {MediaFamily::Audio}}, s.target).ok());
+    CHECK(is_registered(kExe, s.target));
+    CHECK_FALSE(is_registered(L"D:\\Portable\\player.exe", s.target));
+    REQUIRE(unregister_app(s.target).ok());
+    CHECK_FALSE(is_registered(kExe, s.target));
+}
+
 TEST_CASE("unregister on a clean target is a no-op") {
     Scratch s;
     CHECK(unregister_app(s.target).ok());

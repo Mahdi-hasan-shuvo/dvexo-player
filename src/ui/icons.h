@@ -9,7 +9,8 @@ namespace dvexo::ui {
 enum class Icon {
     Play, Pause, Next, Prev, Volume, VolumeLow, Mute, Fullscreen, ExitFullscreen, Subtitles, AudioTrack,
     Playlist, Sliders, More, Pin, Close, Folder, Repeat, RepeatOne, Shuffle, TextScan, Camera, Loop, Info,
-    Check, ChevronRight, Duplicate, Scissors, Bookmark, Image, Minimize, Count
+    Check, ChevronRight, Duplicate, Scissors, Bookmark, Image, Minimize, ZoomIn, ZoomOut, Fit,
+    Rotate, Search, Plus, Count
 };
 
 const char* icon_svg_path(Icon icon);  // SVG "d" attribute (24x24 viewBox)

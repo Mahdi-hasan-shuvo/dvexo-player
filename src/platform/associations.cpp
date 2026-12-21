@@ -172,6 +172,22 @@ Status unregister_app(const RegistryTarget& target) {
     return ok_status();
 }
 
+bool is_registered(const std::filesystem::path& exe, const RegistryTarget& target) {
+    const std::wstring want = fold_case(L"\"" + exe.wstring() + L"\" \"%1\"");
+    for (MediaFamily f : kAllFamilies) {
+        const std::wstring key = target.prefix + kClasses + prog_id(f) + L"\\shell\\open\\command";
+        DWORD bytes = 0;
+        if (RegGetValueW(target.root, key.c_str(), nullptr, RRF_RT_REG_SZ, nullptr, nullptr, &bytes) != ERROR_SUCCESS)
+            continue;
+        std::wstring value(bytes / sizeof(wchar_t), L'\0');
+        if (RegGetValueW(target.root, key.c_str(), nullptr, RRF_RT_REG_SZ, nullptr, value.data(), &bytes) != ERROR_SUCCESS)
+            continue;
+        value.resize(std::wcslen(value.c_str()));
+        if (fold_case(value) == want) return true;
+    }
+    return false;
+}
+
 bool open_default_apps_settings(bool per_machine) {
     // Escape the registered name for a URI query (only spaces occur in ours, but be general).
     std::wstring escaped;

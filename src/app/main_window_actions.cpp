@@ -3,6 +3,7 @@
 #include "common/log.h"
 #include "common/paths.h"
 #include "common/strings.h"
+#include "platform/shell.h"
 
 #include <algorithm>
 #include <array>
@@ -22,7 +23,8 @@ enum MenuId { kMenuSpeed = 1, kMenuSubs, kMenuAudio, kMenuMore, kMenuPlaylist };
 enum MoreTag : int64_t {
     kMoreOpenFile = 1, kMoreOpenFolder, kMoreAlwaysOnTop, kMoreMini, kMoreAbLoop, kMoreScreenshot,
     kMoreScreenshotNoSubs, kMoreMediaInfo, kMoreShuffle, kMoreRepeat, kMoreRemaining, kMoreHwdec, kMoreBookmark, kMoreExportClip,
-    kMoreCopySub,
+    kMoreCopySub, kMoreSettings, kMoreShowInFolder, kMoreImageText, kMoreImageInfo, kMoreImageFit, kMoreImageActual,
+    kMoreImageFill, kMoreImageWidth,
 };
 
 constexpr std::array<double, 12> kSpeedPresets = {0.25, 0.5, 0.75, 1.0, 1.1, 1.25, 1.5, 1.75, 2.0, 2.5, 3.0, 4.0};
@@ -61,7 +63,7 @@ void MainWindow::show_volume_osd() {
 }
 
 void MainWindow::execute(Action a) {
-    if (!overlay_) return;
+    if (!overlay_ || execute_image_action(a)) return;
     const auto& s = player_.state();
     switch (a) {
     case Action::None: break;
@@ -185,6 +187,8 @@ void MainWindow::execute(Action a) {
         if (store_ && s.loaded) {
             store_->add_bookmark(s.path, s.time_pos, "");
             osd(ui::format_time(s.time_pos), L"Bookmark added");
+            refresh_bookmarks();
+            push_model();
         }
         break;
     case Action::ToggleShuffle:
@@ -210,9 +214,7 @@ void MainWindow::execute(Action a) {
         break;
     case Action::ExportClip: export_clip(); break;
     case Action::Duplicates: switch_section(ui::Section::Duplicates); break;
-    case Action::Settings:
-        osd(L"Coming soon", widen(std::string(core::action_name(a))));
-        break;
+    case Action::Settings: switch_section(ui::Section::Settings); break;
     case Action::Quit: PostMessageW(hwnd_, WM_CLOSE, 0, 0); break;
     case Action::kCount: break;
     }
@@ -289,6 +291,25 @@ void MainWindow::open_menu_for(ui::ButtonId id, const ui::RectF& anchor) {
     case ui::ButtonId::More:
     default:
         m.id = kMenuMore;
+        if (image_mode_) {
+            using F = imageview::FitMode;
+            const F mode = image_view_ ? image_view_->mode() : F::Fit;
+            m.items = {
+                {L"Open file\u2026", hint(shortcuts_, Action::OpenFile), false, true, false, kMoreOpenFile},
+                {L"Open folder\u2026", hint(shortcuts_, Action::OpenFolder), false, true, false, kMoreOpenFolder},
+                {L"Show in folder", L"", false, true, false, kMoreShowInFolder},
+                {L"Fit to window", L"0", mode == F::Fit, true, true, kMoreImageFit},
+                {L"Actual size", L"1", mode == F::Actual, true, false, kMoreImageActual},
+                {L"Fill window", L"", mode == F::Fill, true, false, kMoreImageFill},
+                {L"Fit width", L"", mode == F::FitWidth, true, false, kMoreImageWidth},
+                {L"Read text", hint(shortcuts_, Action::CaptureText), false, true, true, kMoreImageText},
+                {L"Image info", hint(shortcuts_, Action::MediaInfo), false, true, false, kMoreImageInfo},
+                {L"Always on top", hint(shortcuts_, Action::AlwaysOnTop), settings_.always_on_top, true, true,
+                 kMoreAlwaysOnTop},
+                {L"Settings", hint(shortcuts_, Action::Settings), false, true, false, kMoreSettings},
+            };
+            break;
+        }
         m.items = {
             {L"Open file\u2026", hint(shortcuts_, Action::OpenFile), false, true, false, kMoreOpenFile},
             {L"Open folder\u2026", hint(shortcuts_, Action::OpenFolder), false, true, false, kMoreOpenFolder},
@@ -310,6 +331,8 @@ void MainWindow::open_menu_for(ui::ButtonId id, const ui::RectF& anchor) {
             {L"Export clip (lossless)", hint(shortcuts_, Action::ExportClip), false,
              s.loaded && mark_in_.has_value() && mark_out_.has_value(), true, kMoreExportClip},
             {L"Media info", hint(shortcuts_, Action::MediaInfo), false, s.loaded, false, kMoreMediaInfo},
+            {L"Show in folder", L"", false, s.loaded, false, kMoreShowInFolder},
+            {L"Settings", hint(shortcuts_, Action::Settings), false, true, true, kMoreSettings},
         };
         break;
     }
@@ -344,6 +367,25 @@ void MainWindow::on_menu_pick(int menu_id, int64_t tag) {
     case kMenuMore:
         switch (tag) {
         case kMoreOpenFile: execute(Action::OpenFile); break;
+        case kMoreSettings: execute(Action::Settings); break;
+        case kMoreShowInFolder: {
+            const auto& f = image_mode_ ? image_path_ : player_.state().path;
+            if (!platform::show_in_folder(f)) osd(L"Couldn't open the folder", f.filename().wstring());
+            break;
+        }
+        case kMoreImageText: execute(Action::CaptureText); break;
+        case kMoreImageInfo: execute(Action::MediaInfo); break;
+        case kMoreImageFit:
+        case kMoreImageActual:
+        case kMoreImageFill:
+        case kMoreImageWidth:
+            if (!image_view_) break;
+            image_view_->set_mode(tag == kMoreImageFit      ? imageview::FitMode::Fit
+                                  : tag == kMoreImageActual ? imageview::FitMode::Actual
+                                  : tag == kMoreImageFill   ? imageview::FitMode::Fill
+                                                            : imageview::FitMode::FitWidth);
+            after_image_view_change();
+            break;
         case kMoreExportClip: execute(Action::ExportClip); break;
         case kMoreOpenFolder: execute(Action::OpenFolder); break;
         case kMoreAlwaysOnTop: execute(Action::AlwaysOnTop); break;
@@ -397,8 +439,11 @@ void MainWindow::show_media_info() {
     ui::Menu m;
     m.id = 0;  // informational
     m.title = L"MEDIA INFO";
+    m.width = 340;
+    m.detail_w = 200;
     auto row = [&m](std::wstring label, std::wstring value) {
-        if (!value.empty()) m.items.push_back({std::move(label), std::move(value), false, false});
+        if (value.find_first_not_of(L' ') != std::wstring::npos)
+            m.items.push_back({std::move(label), std::move(value), false, true, false, 0, true});
     };
     row(L"Container", p("file-format"));
     row(L"Video", p("video-codec-name"));
@@ -407,9 +452,10 @@ void MainWindow::show_media_info() {
     row(L"Video bitrate", p("video-bitrate").empty() ? L"" : std::format(L"{} kb/s", _wtoi(p("video-bitrate").c_str()) / 1000));
     row(L"Color", p("video-params/colormatrix") + L" " + p("video-params/primaries"));
     row(L"Pixel format", p("video-params/pixelformat"));
-    row(L"Audio", p("audio-codec-name") + L" " + p("audio-params/channel-count") + L" ch");
+    if (const auto codec = p("audio-codec-name"); !codec.empty())
+        row(L"Audio", codec + L" \u00B7 " + p("audio-params/channel-count") + L" ch");
     row(L"Sample rate", p("audio-params/samplerate").empty() ? L"" : p("audio-params/samplerate") + L" Hz");
-    row(L"Decoder", s.hwdec_current.empty() || s.hwdec_current == "no" ? L"Software" : widen(s.hwdec_current));
+    if (s.has_video) row(L"Decoder", s.hwdec_current.empty() || s.hwdec_current == "no" ? L"Software" : widen(s.hwdec_current));
     RECT rc;
     GetClientRect(hwnd_, &rc);
     // Media info reads better as a wide panel: reuse the popover, left-anchored.

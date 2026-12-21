@@ -31,7 +31,7 @@ constexpr UINT WM_APP_OCR_LANGS = WM_APP + 9;
 constexpr int64_t kOcrImageKey = 1, kArtKey = 2;
 constexpr size_t kMaxThumbsPerTab = 240;
 
-enum class ReqKind { Scan, Action, Preview, Other };
+enum class ReqKind { Scan, Action, Preview, Other, SeekPreview };
 
 struct SentInfo {
     int64_t id = -1;  // -1: send failed
@@ -214,6 +214,7 @@ void MainWindow::switch_section(ui::Section s) {
         }
         push_ocr_page();
         break;
+    case ui::Section::Settings: settings_opened(); break;
     case ui::Section::Audio:
         refresh_audio_meta();
         push_audio_page();
@@ -232,6 +233,17 @@ bool MainWindow::on_page_key(WPARAM vk, bool ctrl) {
         }
         return true;  // modal: swallow everything else (no accidental Enter)
     }
+    if (sections_->section() == ui::Section::Settings && !ctrl) {
+        if (vk == VK_ESCAPE && !settings_query_.empty()) {
+            settings_query_.clear();
+            push_settings();
+            return true;
+        }
+        // Typing goes to the search field (WM_CHAR), not to single-key shortcuts.
+        if (vk == VK_BACK || vk == VK_SPACE || (vk >= '0' && vk <= 'Z') || (vk >= VK_OEM_1 && vk <= VK_OEM_8) ||
+            (vk >= VK_NUMPAD0 && vk <= VK_DIVIDE))
+            return true;
+    }
     switch (vk) {
     case VK_ESCAPE: switch_section(ui::Section::Player); return true;
     case VK_UP: return !ctrl && sections_->scroll_by(-48);
@@ -248,6 +260,10 @@ void MainWindow::on_section_event(const ui::SectionEvent& ev) {
     using K = ui::SectionEvent::Kind;
     namespace sid = ui::sid;
     if (ev.kind == K::None) return;
+    if (ev.id >= sid::SetToggle && ev.id <= sid::SetSearchClear) {
+        on_settings_event(ev);
+        return;
+    }
     if (ev.kind == K::RegionSelected) {
         if (!ocr_page_frame_) return;
         const auto& f = *ocr_page_frame_;
@@ -418,6 +434,8 @@ void MainWindow::on_worker_sent(LPARAM lp) {
             pending_recycle_.clear();
             push_dupes();
             osd(L"Nothing was moved", L"The background worker is not available");
+        } else if (info->kind == ReqKind::SeekPreview) {
+            on_preview_file({});
         }
         return;
     }
@@ -458,6 +476,7 @@ void MainWindow::on_worker_event(worker::WorkerEvent* raw) {
         else if (ev->event == "result") dupes_on_result(ev->data);
         else {
             scan_req_ = -1;
+            dupes_vm_.summary.clear();
             dupes_vm_.state = ui::DupesVm::State::Error;
             const std::string code = ev->data.value("code", "");
             dupes_vm_.error = code == "worker_disconnected"
@@ -486,6 +505,10 @@ void MainWindow::on_worker_event(worker::WorkerEvent* raw) {
                 if (!PostMessageW(hwnd, WM_APP_IMAGE_READY, 0, reinterpret_cast<LPARAM>(r))) delete r;
             });
         }
+        break;
+    case ReqKind::SeekPreview:
+        if (ev->event == "result") on_preview_file(widen(ev->data.value("file", "")));
+        else if (final) on_preview_file({});
         break;
     case ReqKind::Other: break;
     }
@@ -608,8 +631,9 @@ void MainWindow::dupes_on_result(const nlohmann::json& d) {
     std::wstring where;
     for (size_t i = 0; i < scan_roots_.size() && i < 2; ++i) where += (i ? L" and " : L"") + scan_roots_[i].wstring();
     if (scan_roots_.size() > 2) where += std::format(L" (+{})", scan_roots_.size() - 2);
-    dupes_vm_.summary = std::format(L"{}Scanned {} files in {} \u00B7 {} duplicate group{}",
-                                    d.value("cancelled", false) ? L"Cancelled. " : L"",
+    dupes_vm_.cancelled = d.value("cancelled", false);
+    dupes_vm_.summary = std::format(L"{} {} files in {} \u00B7 {} duplicate group{}",
+                                    dupes_vm_.cancelled ? L"Stopped early. Found" : L"Scanned",
                                     human_count(st.value("files_scanned", uint64_t{0})), where, vg + ig,
                                     vg + ig == 1 ? L"" : L"s");
     if (skipped) dupes_vm_.summary += std::format(L" \u00B7 {} unreadable", skipped);
@@ -641,7 +665,8 @@ void MainWindow::dupes_request_thumbs() {
                                  {{"path", narrow(f.path.wstring())},
                                   {"time", f.duration > 0 ? std::min(f.duration * 0.1, 30.0) : 0.0},
                                   {"exact", true},
-                                  {"max_edge", 480}},
+                                  {"max_edge", 480},
+                                  {"cache_mb", settings_.preview_cache_mb}},
                                  static_cast<int>(ReqKind::Preview), f.thumb_key);
             }
         }
@@ -780,6 +805,10 @@ void MainWindow::ocr_page_capture() {
         osd(L"Still reading the previous image", L"Text capture");
         return;
     }
+    if (image_mode_) {
+        ocr_page_load(image_path_);
+        return;
+    }
     const auto& s = player_.state();
     if (!s.loaded || !(s.has_video || s.is_image)) {
         osd(L"Nothing to capture", L"Play a video or open an image first");
@@ -804,14 +833,20 @@ void MainWindow::ocr_page_open_image() {
         osd(L"Still reading the previous image", L"Text capture");
         return;
     }
-    auto file = pick_image(hwnd_);
-    if (!file) return;
+    if (auto file = pick_image(hwnd_)) ocr_page_load(*file);
+}
+
+void MainWindow::ocr_page_load(const std::filesystem::path& file) {
+    if (ocr_thread_.joinable()) {
+        osd(L"Still reading the previous image", L"Text capture");
+        return;
+    }
     ocr_vm_.busy = true;
     ocr_vm_.error.clear();
     ocr_vm_.lines.clear();
     ocr_vm_.boxes.clear();
     push_ocr_page();
-    tasks_->post([file = *file, hwnd = hwnd_] {
+    tasks_->post([file, hwnd = hwnd_] {
         auto* r = new ImageReady{ImageReady::Purpose::OcrPage};
         r->source = file.filename().wstring();
         auto img = imageview::decode(file, 4096);  // Windows OCR accepts up to 10000 px
@@ -861,7 +896,7 @@ void MainWindow::on_page_ocr_done(const std::wstring& language, const std::vecto
 void MainWindow::push_ocr_page() {
     if (!sections_) return;
     const auto& s = player_.state();
-    ocr_vm_.can_capture = s.loaded && (s.has_video || s.is_image);
+    ocr_vm_.can_capture = image_mode_ || (s.loaded && (s.has_video || s.is_image));
     sections_->set_ocr(ocr_vm_);
 }
 
@@ -921,7 +956,7 @@ void MainWindow::push_audio_page() {
     vm.volume = s.volume;
     vm.speed = s.speed;
     vm.art_key = audio_art_ ? kArtKey : 0;
-    for (size_t i = 0; i < playlist_.size(); ++i) vm.queue.push_back(playlist_.items()[i].filename().wstring());
+    for (size_t i = 0; !image_mode_ && i < playlist_.size(); ++i) vm.queue.push_back(playlist_.items()[i].filename().wstring());
     if (auto cur = playlist_.current_index()) vm.current = static_cast<int>(*cur);
     sections_->set_audio(vm);
 }

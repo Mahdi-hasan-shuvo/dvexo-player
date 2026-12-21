@@ -46,6 +46,12 @@ constexpr std::array<const char*, static_cast<size_t>(Icon::Count)> kPaths = {
     /* Bookmark */ "M7 4 H17 V20 L12 16 L7 20 Z",
     /* Image */ "M4 5 H20 V19 H4 Z M4 16 L9 11 L13 15 L15.5 12.5 L20 17",
     /* Minimize */ "M5 12 H19",
+    /* ZoomIn */ "M4 10.5 A6.5 6.5 0 1 1 17 10.5 A6.5 6.5 0 1 1 4 10.5 M15.2 15.2 L20 20 M10.5 7.5 V13.5 M7.5 10.5 H13.5",
+    /* ZoomOut */ "M4 10.5 A6.5 6.5 0 1 1 17 10.5 A6.5 6.5 0 1 1 4 10.5 M15.2 15.2 L20 20 M7.5 10.5 H13.5",
+    /* Fit */ "M4 5 H20 V19 H4 Z M8 11 V9 H10 M14 9 H16 V11 M16 13 V15 H14 M10 15 H8 V13",
+    /* Rotate */ "M19.5 12 A7.5 7.5 0 1 1 16.5 6 M16.5 2.5 V6.5 H12.5",
+    /* Search */ "M4 10.5 A6.5 6.5 0 1 1 17 10.5 A6.5 6.5 0 1 1 4 10.5 M15.2 15.2 L20 20",
+    /* Plus */ "M5 12 H19 M12 5 V19",
 };
 
 struct Parser {

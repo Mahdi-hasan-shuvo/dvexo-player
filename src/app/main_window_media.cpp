@@ -16,18 +16,14 @@
 #include <wil/com.h>
 
 namespace dvexo::app {
-namespace {
 
-double ms_since_start_media() {
+double MainWindow::ms_since_start() {
     FILETIME create, exit_t, kernel, user, now;
     GetProcessTimes(GetCurrentProcess(), &create, &exit_t, &kernel, &user);
     GetSystemTimePreciseAsFileTime(&now);
     auto to64 = [](FILETIME f) { return (static_cast<uint64_t>(f.dwHighDateTime) << 32) | f.dwLowDateTime; };
     return static_cast<double>(to64(now) - to64(create)) / 10000.0;
 }
-
-
-} // namespace
 
 bool MainWindow::is_media_file(const std::filesystem::path& p) {
     return platform::is_media_file(p.wstring());
@@ -62,28 +58,43 @@ void MainWindow::save_settings() {
 
 void MainWindow::open_files(const std::vector<std::filesystem::path>& in) {
     if (in.empty()) return;
-    t_open_called_ = ms_since_start_media();
-    if (!engine_started_ || !player_.valid()) {
+    if (!startup_done_) {
         pending_open_ = in;
         return;
     }
+    t_open_called_ = ms_since_start();
     std::vector<std::filesystem::path> files;
     for (const auto& f : in) {
         std::error_code ec;
         if (std::filesystem::is_directory(f, ec)) {
             // A folder: play every media file inside (natural order), non-recursive.
-            auto pl = core::Playlist::from_folder(f / L"_", &MainWindow::is_media_file);
-            for (const auto& item : pl.items())
-                if (item.filename() != L"_") files.push_back(item);
+            // Video and audio first; a folder with only pictures opens in the image viewer.
+            const size_t before = files.size();
+            for (auto* accept : {&MainWindow::is_av_file, &MainWindow::is_image_file}) {
+                auto pl = core::Playlist::from_folder(f / L"_", accept);
+                for (const auto& item : pl.items())
+                    if (item.filename() != L"_") files.push_back(item);
+                if (files.size() > before) break;
+            }
         } else {
             files.push_back(f);
         }
     }
-    if (files.empty()) return;
+    if (files.empty()) {
+        if (gfx_deferred_) {  // launched with an empty folder: no first frame will start the UI
+            gfx_deferred_ = false;
+            init_graphics();
+        }
+        osd(L"Nothing to play", L"No video, audio or pictures in that folder");
+        return;
+    }
     save_resume();
     if (files.size() == 1) {
         // Single file: auto-playlist from its folder (next/previous work like in Explorer).
-        playlist_ = core::Playlist::from_folder(files.front(), &MainWindow::is_media_file);
+        // Pictures stay with pictures, so music and videos don't stop at a cover image.
+        playlist_ = core::Playlist::from_folder(files.front(),
+                                                is_image_file(files.front()) ? &MainWindow::is_image_file
+                                                                             : &MainWindow::is_av_file);
     } else {
         playlist_.set_items(files, 0);
     }
@@ -98,6 +109,18 @@ void MainWindow::play_index(size_t index) {
 
 void MainWindow::play_path(const std::filesystem::path& file) {
     if (!store_) store_ = std::make_unique<core::MediaStore>(paths::cache_dir() / L"player.db");
+    preview_reset();
+    image_fallback_ = false;
+    if (is_image_file(file)) {
+        store_->add_recent(file);
+        platform::add_recent(file);
+        open_image(file);
+        return;
+    }
+    if (image_mode_) leave_image_mode();
+    if (!engine_started_) start_engine();  // first video after starting with a picture
+    if (!player_.valid()) return;
+    refresh_bookmarks();
     double start = 0.0;
     if (settings_.resume_playback)
         if (auto pos = store_->load_position(file)) start = *pos;
@@ -112,6 +135,13 @@ void MainWindow::play_path(const std::filesystem::path& file) {
     push_model();
 }
 
+void MainWindow::refresh_bookmarks() {
+    bookmarks_.clear();
+    const auto* cur = playlist_.current();
+    if (!store_ || !cur) return;
+    for (const auto& b : store_->bookmarks(*cur)) bookmarks_.push_back(b.time);
+}
+
 void MainWindow::on_file_loaded() {
     if (pending_resume_) {
         osd(ui::format_time(*pending_resume_), L"Resumed \u00B7 press Home to start over");
@@ -122,6 +152,12 @@ void MainWindow::on_file_loaded() {
 }
 
 void MainWindow::on_playback_ended() {
+    if (image_mode_) return;  // the video was replaced by a picture
+    if (image_fallback_) {  // don't skip ahead: the user could never step back past this picture
+        const auto* cur = playlist_.current();
+        if (cur && !player_.last_end_error().empty()) show_image_error(*cur);
+        return;
+    }
     const auto& s = player_.state();
     if (store_ && !s.path.empty()) store_->forget_position(s.path);
     if (!player_.last_end_error().empty()) {

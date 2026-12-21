@@ -2,6 +2,8 @@
 #include "app/main_window.h"
 
 #include "common/log.h"
+#include "common/paths.h"
+#include "platform/associations.h"
 #include "platform/crash_handler.h"
 #include "platform/jump_list.h"
 #include "platform/single_instance.h"
@@ -14,7 +16,7 @@ namespace {
 
 struct Args {
     dvexo::app::LaunchOptions options;
-    std::vector<std::wstring> raw;  // file/folder arguments, forwarded verbatim to a running instance
+    std::vector<std::wstring> raw;  // file/folder arguments, forwarded to a running instance
 };
 
 Args parse_args() {
@@ -27,8 +29,16 @@ Args parse_args() {
         else if (s == L"--perf-exit") a.options.perf_exit = true;
         else if (s == L"--perf-full") a.options.perf_full = a.options.perf_exit = true;
         else if (!s.starts_with(L"--")) {
-            a.options.files.emplace_back(s);
-            a.raw.push_back(std::move(s));
+            // Absolute: a running instance has another current folder, and playlists compare full paths.
+            std::filesystem::path p = s;
+            if (s.find(L"://") == std::wstring::npos) {  // URLs go to mpv unchanged
+                std::error_code ec;
+                p = std::filesystem::absolute(s, ec);
+                if (ec) p = s;
+                p.make_preferred();
+            }
+            a.raw.push_back(p.wstring());
+            a.options.files.push_back(std::move(p));
         }
     }
     LocalFree(argv);
@@ -37,7 +47,12 @@ Args parse_args() {
 
 } // namespace
 
-int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int show_cmd) {
+int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR cmd, int show_cmd) {
+    if (std::wstring_view(cmd) == L"--unregister") {  // run by the uninstaller
+        if (dvexo::platform::is_registered(dvexo::paths::exe_dir() / L"player.exe"))
+            dvexo::platform::unregister_app();
+        return 0;
+    }
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     dvexo::platform::set_app_user_model_id();
     dvexo::log::init(L"player");

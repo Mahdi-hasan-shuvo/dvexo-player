@@ -197,7 +197,7 @@ void Layer::recreate_surface() {
     surface_.reset();
     g_.dcomp()->CreateSurface(surface_w_, surface_h_, DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_ALPHA_MODE_PREMULTIPLIED,
                               surface_.put());
-    visual_->SetContent(surface_.get());
+    visual_->SetContent(visible_ ? surface_.get() : nullptr);  // resizing must not reveal a hidden layer
 }
 
 void Layer::draw(const std::function<void(ID2D1DeviceContext*)>& fn) {
